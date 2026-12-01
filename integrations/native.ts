@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import type { Theme } from '@oh-my-pi/pi-tui/theme/contract'
 import type { NativeSnapshot, SessionRef, SessionListInput, RecipientListInput, Message as PeerMessage, MessageSendParams, MessageReplyParams, MessageGetInput } from './wire.generated.ts'
 import { SessionListInputSchema, SessionInspectInputSchema, RecipientListInputSchema, MessageSendParamsSchema, MessageReplyParamsSchema, MessageGetInputSchema } from './wire.generated.ts'
 
@@ -25,7 +26,7 @@ export type Host = {
   on(name: string, handler: (event: Event, ctx: Context) => Promise<void>): unknown
   registerCommand(name: string, options: { description: string; handler(args: string): Promise<void> }): void
   registerTool(tool: { name: string; label: string; description: string; parameters: object; execute(id: string, params: SessionListInput | RecipientListInput | { ref: SessionRef } | MessageSendParams | MessageReplyParams | MessageGetInput, signal?: AbortSignal, onUpdate?: unknown, ctx?: Context): Promise<unknown> }): void
-  registerMessageRenderer(name: string, renderer: (message: { content: unknown; details?: unknown }) => unknown): void
+  registerMessageRenderer(name: string, renderer: (message: { content: unknown; details?: unknown }, options: unknown, theme: Theme) => unknown): void
   sendMessage(message: { customType: string; content: string; display: boolean; details?: unknown }, options: { triggerTurn: boolean; deliverAs?: 'followUp' }): void
 }
 
@@ -126,7 +127,7 @@ export class NativePipe {
   }
 }
 
-export function registerNative(host: Host, harness: 'pi' | 'omp', render: (text: string, highlighted: boolean) => unknown) {
+export function registerNative(host: Host, harness: 'pi' | 'omp', render: (text: string, highlighted: boolean, theme: Theme) => unknown) {
   let current: Context | undefined
   let pipe: NativePipe | undefined
   let stopped = false
@@ -236,7 +237,7 @@ export function registerNative(host: Host, harness: 'pi' | 'omp', render: (text:
     }
     return { machines: [...machines].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, item]) => item.value), sessions, recipients, nextCursor: null }
   }
-  host.registerMessageRenderer('coordinator-list', (message) => typeof message.content === 'string' ? render(message.content, message.details !== undefined) : undefined)
+  host.registerMessageRenderer('coordinator-list', (message, _options, theme) => typeof message.content === 'string' ? render(message.content, message.details !== undefined, theme) : undefined)
   host.registerCommand('coordinator', { description: 'List visible recipients, sessions, their machines, and native metadata', handler: async (args: string) => {
     if (args.trim() !== 'list') { host.sendMessage({ customType: 'coordinator-list', content: 'Usage: /coordinator list', display: true }, { triggerTurn: false }); return }
     try {
