@@ -1,5 +1,9 @@
 name: Publish npm beta
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       source_sha:
@@ -20,8 +24,53 @@ concurrency:
   group: coordinator-npm-release
   cancel-in-progress: false
 jobs:
+  resolve:
+    if: (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'push') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      source_sha: ${{ steps.resolve.outputs.source_sha }}
+      ci_run_id: ${{ steps.resolve.outputs.ci_run_id }}
+      version: ${{ steps.resolve.outputs.version }}
+      skip: ${{ steps.resolve.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.source_sha }}
+          persist-credentials: false
+      - name: Resolve exact main source, CI run and version
+        id: resolve
+        env:
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          IN_SHA: ${{ inputs.source_sha }}
+          IN_RUN: ${{ inputs.ci_run_id }}
+          IN_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = workflow_run ]; then SHA="$RUN_SHA"; RUN="$RUN_ID"; VERSION="$(jq -r .version package.json)"; else SHA="$IN_SHA"; RUN="$IN_RUN"; VERSION="$IN_VERSION"; fi
+          SKIP=false
+          # Automatic runs publish only unreleased beta versions; re-running CI on an already published version is a no-op.
+          if [ "$EVENT" = workflow_run ]; then
+            if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.[1-9][0-9]*$ ]]; then echo "::notice::package version $VERSION is not a beta; nothing to publish automatically"; SKIP=true; fi
+            if [ "$SKIP" = false ]; then
+              STATUS="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "https://registry.npmjs.org/@samuelho-dev%2fcoordinator/$VERSION")"
+              if [ "$STATUS" = 200 ]; then echo "::notice::$VERSION is already published; nothing to do"; SKIP=true; elif [ "$STATUS" != 404 ]; then echo "registry lookup inconclusive (HTTP $STATUS)" >&2; exit 1; fi
+            fi
+          fi
+          {
+            echo "source_sha=$SHA"
+            echo "ci_run_id=$RUN"
+            echo "version=$VERSION"
+            echo "skip=$SKIP"
+          } >> "$GITHUB_OUTPUT"
+
   publish:
-    if: github.ref == 'refs/heads/main'
+    needs: resolve
+    if: github.ref == 'refs/heads/main' && needs.resolve.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: npm-public
@@ -35,9 +84,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          SHA: ${{ inputs.source_sha }}
-          CI_RUN: ${{ inputs.ci_run_id }}
-          VERSION: ${{ inputs.version }}
+          SHA: ${{ needs.resolve.outputs.source_sha }}
+          CI_RUN: ${{ needs.resolve.outputs.ci_run_id }}
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ && "$CI_RUN" =~ ^[0-9]+$ && "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.[1-9][0-9]*$ ]]
@@ -55,12 +104,12 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ steps.producer.outputs.name }}
-          run-id: ${{ inputs.ci_run_id }}
+          run-id: ${{ needs.resolve.outputs.ci_run_id }}
           github-token: ${{ github.token }}
           path: npm-evidence
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.source_sha }}
+          ref: ${{ needs.resolve.outputs.source_sha }}
           persist-credentials: false
           path: source
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -74,10 +123,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          SHA: ${{ inputs.source_sha }}
-          CI_RUN: ${{ inputs.ci_run_id }}
+          SHA: ${{ needs.resolve.outputs.source_sha }}
+          CI_RUN: ${{ needs.resolve.outputs.ci_run_id }}
           ATTEMPT: ${{ steps.producer.outputs.attempt }}
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
           test "$(git -C source rev-parse HEAD)" = "$SHA"
@@ -100,8 +149,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          SHA: ${{ inputs.source_sha }}
-          VERSION: ${{ inputs.version }}
+          SHA: ${{ needs.resolve.outputs.source_sha }}
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
           test "$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$SHA"
@@ -110,8 +159,8 @@ jobs:
       - name: Verify published version and tarball integrity
         working-directory: npm-evidence
         env:
-          VERSION: ${{ inputs.version }}
-          SHA: ${{ inputs.source_sha }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          SHA: ${{ needs.resolve.outputs.source_sha }}
         run: |
           set -euo pipefail
           INTEGRITY="sha512-$(openssl dgst -sha512 -binary package.tgz | openssl base64 -A)"
@@ -122,4 +171,4 @@ jobs:
             sleep 10
           done
           jq -e --arg version "$VERSION" --arg integrity "$INTEGRITY" '.name == "@samuelho-dev/coordinator" and .version == $version and .dist.integrity == $integrity' "$RUNNER_TEMP/published.json"
-          printf 'Published and verified `@samuelho-dev/coordinator@%s` under `beta` from CI `%s`, source `%s`, SHA256 `%s`. No rebuild or visibility change.\n' "$VERSION" '${{ inputs.ci_run_id }}' "$SHA" "$(jq -r .archiveSha256 npm.json)" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Published and verified `@samuelho-dev/coordinator@%s` under `beta` from CI `%s`, source `%s`, SHA256 `%s`. No rebuild or visibility change.\n' "$VERSION" '${{ needs.resolve.outputs.ci_run_id }}' "$SHA" "$(jq -r .archiveSha256 npm.json)" >> "$GITHUB_STEP_SUMMARY"
