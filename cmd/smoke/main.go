@@ -581,7 +581,7 @@ func hostSmoke(h, checkout, root, home, binary, token string, env []string, sess
 		if os.WriteFile(filepath.Join(agentDir, "models.yml"), []byte(model), 0600) != nil {
 			return errors.New("host configuration failed")
 		}
-		extra = []string{"--provider", "inspector-smoke", "--model", "inspector-smoke", "--no-tools", "--no-rules", "--no-skills", "--no-lsp", "--no-ui"}
+		extra = []string{"--provider", "inspector-smoke", "--model", "inspector-smoke", "--no-rules", "--no-skills", "--no-lsp", "--no-ui"}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	command := exec.CommandContext(ctx, binary, "install", "--target", h, "--destination", destination, "--source")
