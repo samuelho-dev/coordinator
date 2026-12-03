@@ -90,7 +90,7 @@ printf '%s\n' '{"ref":{"machineId":"installation-uuid","harness":"omp","nativeSe
 
 Copy complete refs from discovery, including `nativeAgentId`.
 
-Every harness exposes the same endpoints (`list`, `recipients`, `inspect`, `send`, `reply`, `get`) through its native command, taking the endpoint's JSON input as the argument and printing JSON:
+Every harness exposes the same endpoints (`list`, `inspect`, `send`, `reply`, `get`) through its native command, taking the endpoint's JSON input as the argument and printing JSON:
 
 | Host | Command |
 | --- | --- |

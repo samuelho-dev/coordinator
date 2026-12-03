@@ -263,7 +263,6 @@ func install(args []string) (err error) {
 // coordinatorEndpoints mirrors the Pi/OMP /coordinator subcommands. Each call names MCP tools as {tool}, rendered per harness.
 var coordinatorEndpoints = []struct{ name, description, hint, call string }{
 	{"list", "List visible recipients, sessions, their machines, and native metadata", "", `Call {session.list} with {"limit": 100}, then again with {"limit": 100, "cursor": "<nextCursor>"} until nextCursor is null; stop if a cursor repeats. Page {recipient.list} the same way. Output {"machines": [...], "sessions": [...], "recipients": [...], "nextCursor": null}, keeping one machine per machineId and scopeId.`},
-	{"recipients", "List available exact messaging recipients", "", `Call {recipient.list} with {"limit": 100}, then again with {"limit": 100, "cursor": "<nextCursor>"} until nextCursor is null; stop if a cursor repeats. Output {"recipients": [...], "nextCursor": null}.`},
 	{"inspect", "Inspect a native session", `{"ref": <session ref>}`, `Call {session.inspect} with the arguments. Output the value of its "result" field.`},
 	{"send", "Send a peer message to an exact recipient; this has side effects", `{"to": <recipient ref>, "text": "..."}`, `Call {message.send} with the arguments. Never infer or change the recipient. Output the value of its "result" field.`},
 	{"reply", "Reply to a peer message using its original id as replyId; this has side effects", `{"replyId": "...", "text": "..."}`, `Call {message.reply} with the arguments. Output the value of its "result" field.`},

@@ -246,17 +246,17 @@ export function registerNative(host: Host, harness: 'pi' | 'omp', render: (text:
     return pipe.request(`message.${name}`, data, signal)
   }
   host.registerMessageRenderer('coordinator-list', (message, _options, theme) => typeof message.content === 'string' ? render(message.content, message.details !== undefined, theme) : undefined)
-  const endpoints = ['list', 'recipients', 'inspect', 'send', 'reply', 'get'] as const
-  host.registerCommand('coordinator', { description: 'List, inspect and message visible sessions and recipients: /coordinator list|recipients|inspect|send|reply|get [JSON]', handler: async (args: string) => {
+  const endpoints = ['list', 'inspect', 'send', 'reply', 'get'] as const
+  host.registerCommand('coordinator', { description: 'List, inspect and message visible sessions and recipients: /coordinator list|inspect|send|reply|get [JSON]', handler: async (args: string) => {
     const show = (content: string, details?: unknown) => { if (!stopped) host.sendMessage({ customType: 'coordinator-list', content, ...(details === undefined ? {} : { details }), display: true }, { triggerTurn: false }) }
     const [, name = '', json = ''] = /^(\S*)\s*([\s\S]*)$/u.exec(args.trim()) ?? []
     const endpoint = endpoints.find((item) => item === name)
     let input: unknown
-    try { input = endpoint === 'list' || endpoint === 'recipients' ? (json ? undefined : {}) : JSON.parse(json) } catch { input = undefined }
+    try { input = endpoint === 'list' ? (json ? undefined : {}) : JSON.parse(json) } catch { input = undefined }
     if (!endpoint || !input || typeof input !== 'object' || Array.isArray(input)) { show(`Usage: /coordinator ${endpoints.join('|')} [JSON]`); return }
     try {
-      if (endpoint !== 'list' && endpoint !== 'recipients' && endpoint !== 'inspect' && !current) throw new Error('Coordinator session unavailable')
-      const result = endpoint === 'list' ? await listAll() : endpoint === 'recipients' ? await listRecipients() : endpoint === 'inspect' ? await request('inspect', { ref: (input as { ref: SessionRef }).ref }) : await message(endpoint, input as MessageSendParams, createSnapshot(harness, current!))
+      if (endpoint !== 'list' && endpoint !== 'inspect' && !current) throw new Error('Coordinator session unavailable')
+      const result = endpoint === 'list' ? await listAll() : endpoint === 'inspect' ? await request('inspect', { ref: (input as { ref: SessionRef }).ref }) : await message(endpoint, input as MessageSendParams, createSnapshot(harness, current!))
       show(JSON.stringify(result, null, 2), result)
     } catch { show(`Coordinator ${endpoint} unavailable.`) }
   } })
