@@ -97,6 +97,7 @@ Every harness exposes the same endpoints (`list`, `inspect`, `send`, `reply`, `g
 | Pi / OMP | `/coordinator <endpoint> [JSON]` (runs without a model turn) |
 | Claude Code | `/coordinator:<endpoint> [JSON]` |
 | Codex | `$coordinator <endpoint> [JSON]` (skill; Codex has no custom slash commands) |
+| Hermes | `/coordinator <endpoint> [JSON]` (native plugin, local sessions only; `send`/`reply`/`get` need `/coordinator enable` first) |
 
 For example, `/coordinator send {"to":<recipient ref>,"text":"hello"}`. `send` and `reply` have side effects.
 

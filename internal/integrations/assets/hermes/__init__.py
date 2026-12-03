@@ -13,6 +13,8 @@ from pathlib import Path
 MAX_FRAME = 65536
 MAX_PENDING = 32
 TIMEOUT = 10
+ENDPOINTS = ("list", "inspect", "send", "reply", "get")
+USAGE = "Usage: /coordinator enable|disable|" + "|".join(ENDPOINTS) + " [JSON]"
 
 
 def _binary():
@@ -26,6 +28,13 @@ def _binary():
     if not system or not arch:
         raise ValueError("unsupported Coordinator platform")
     return str(Path(__file__).resolve().parent.parent / "dist" / "bin" / (system + "-" + arch) / "coordinator")
+
+
+def _cli(args, data=None):
+    # Discovery and inspection are not session-bound, so they use the bundled CLI rather than the receiver.
+    out = subprocess.run([_binary(), *args], input=b"" if data is None else json.dumps(data).encode(), capture_output=True,
+                         timeout=30, env=os.environ.copy(), check=True).stdout
+    return json.loads(out)
 
 
 def _envelope(message):
@@ -209,11 +218,18 @@ class _Bridge:
             return False
 
     def command(self, raw_args, *, session_id="", session_key="", platform="", **kwargs):
-        action = raw_args.strip()
-        if action not in ("enable", "disable"):
-            return "Usage: /coordinator enable|disable"
+        action, _, payload = raw_args.strip().partition(" ")
+        payload = payload.strip()
+        try:
+            args = json.loads(payload) if action in ("inspect", "send", "reply", "get") else None if payload else {}
+        except ValueError:
+            args = None
+        if action not in ("enable", "disable") + ENDPOINTS or not isinstance(args, dict):
+            return USAGE
         if platform not in ("local", "cli", "tui", "desktop") or not isinstance(session_id, str) or not session_id or not isinstance(session_key, str) or not session_key:
             return "Coordinator requires a local session with a host-provided session ID and key."
+        if action in ENDPOINTS:
+            return self.endpoint(action, args, session_id)
         with self.lock:
             old = self.children.get(session_id)
             if action == "disable":
@@ -239,6 +255,21 @@ class _Bridge:
             child.close()
             return "Coordinator receiver did not become ready."
         return "Coordinator enabled for this session."
+
+    def endpoint(self, action, args, session_id):
+        try:
+            if action == "list":
+                sessions, recipients = _cli(["list"]), _cli(["recipients"])
+                result = {"machines": sessions["machines"], "sessions": sessions["sessions"], "recipients": recipients["recipients"], "nextCursor": None}
+            elif action == "inspect":
+                result = _cli(["inspect"], args)
+            else:
+                result = json.loads(self.tool(action, args, session_id))
+                if "error" in result:
+                    raise RuntimeError(result["error"])
+            return json.dumps(result, indent=2, ensure_ascii=False)
+        except (subprocess.SubprocessError, RuntimeError, OSError, ValueError, KeyError, TypeError):
+            return "Coordinator " + action + " unavailable."
 
     def tool(self, method, args, session_id):
         fields = {"send": {"to", "text", "requestId"}, "reply": {"replyId", "text", "requestId"}, "get": {"messageId"}}[method]
@@ -275,7 +306,7 @@ def register(ctx):
         if not callable(getattr(ctx, name, None)):
             raise RuntimeError("Coordinator requires Hermes " + name)
     bridge = _Bridge(ctx)
-    ctx.register_command("coordinator", bridge.command, description="Enable or disable Coordinator messaging for this session")
+    ctx.register_command("coordinator", bridge.command, description="Enable or disable Coordinator messaging, or list, inspect and message sessions: " + USAGE[len("Usage: "):])
     for hook in ("on_session_finalize", "on_session_reset"):
         ctx.register_hook(hook, bridge.end)
     ctx.register_hook("post_compaction", bridge.compact)
