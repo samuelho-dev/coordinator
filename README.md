@@ -19,7 +19,7 @@ It does not collect transcripts or token/cost telemetry, run agent tasks, or pro
 - Discover exact native receivers and hosted subscriptions.
 - Send, reply and track delivery correlation between native agents.
 
-MCP clients (`/mcp` or stdio) and the CLI expose the same operations. Pi/OMP additionally provide `/coordinator list` without a model turn.
+MCP clients (`/mcp` or stdio) and the CLI expose the same operations. Each harness also exposes them as its native command (see [Use](#use)).
 
 ## Install
 
@@ -75,7 +75,7 @@ Use a new destination; add `--dry-run` to preview. Follow the printed activation
 | --- | --- |
 | Pi / OMP | Load the printed extension command in a fresh host. Configure OMP MCP separately. |
 | Claude Code | Use the printed `claude --plugin-dir` command; approve hooks/MCP. |
-| Codex | Merge generated hooks and `mcp.toml`; approve hooks in `/hooks`. |
+| Codex | Merge generated hooks and `mcp.toml`, copy `skills/coordinator` into `$CODEX_HOME/skills`; approve hooks in `/hooks`. |
 | Hermes | Merge generated hooks/MCP and approve commands. |
 
 Pi/OMP adapters manage their Go child; for other hosts, supervise `connector.sh`. Installation neither starts services nor grants trust. Activate loaded code through host controls without terminating human work.
@@ -88,7 +88,17 @@ coordinator recipients
 printf '%s\n' '{"ref":{"machineId":"installation-uuid","harness":"omp","nativeSessionId":"session-id"}}' | coordinator inspect
 ```
 
-Copy complete refs from discovery, including `nativeAgentId`. Pi/OMP also offer `/coordinator list` without a model turn.
+Copy complete refs from discovery, including `nativeAgentId`.
+
+Every harness exposes the same endpoints (`list`, `recipients`, `inspect`, `send`, `reply`, `get`) through its native command, taking the endpoint's JSON input as the argument and printing JSON:
+
+| Host | Command |
+| --- | --- |
+| Pi / OMP | `/coordinator <endpoint> [JSON]` (runs without a model turn) |
+| Claude Code | `/coordinator:<endpoint> [JSON]` |
+| Codex | `$coordinator <endpoint> [JSON]` (skill; Codex has no custom slash commands) |
+
+For example, `/coordinator send {"to":<recipient ref>,"text":"hello"}`. `send` and `reply` have side effects.
 
 ### MCP
 

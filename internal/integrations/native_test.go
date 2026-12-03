@@ -272,6 +272,8 @@ process.stdin.on('data', chunk => {
     const message = JSON.parse(buffer.slice(0, end)); buffer = buffer.slice(end + 1);
     if (message.method === 'list') console.log(JSON.stringify({version:1,id:message.id,result:{machines:[],sessions:[{ref:{machineId:'machine',harness:'pi',nativeSessionId:'session'}}],nextCursor:null}}));
     if (message.method === 'recipients') console.log(JSON.stringify({version:1,id:message.id,result:{recipients:[{ref:{kind:'subscription',subscriptionId:'chat'},name:'Chat',application:'chatgpt',available:true}],nextCursor:null}}));
+    if (message.method === 'inspect') console.log(JSON.stringify({version:1,id:message.id,result:{inspected:message.ref.nativeSessionId}}));
+    if (message.method.startsWith('message.')) console.log(JSON.stringify({version:1,id:message.id,result:{method:message.method,input:message.send ?? message.reply ?? message.get,session:message.snapshot.nativeSessionId}}));
     if (message.method === 'shutdown') process.exit(0);
   }
 });` + "`" + `, {
@@ -332,6 +334,19 @@ process.stdin.on('data', chunk => {
                 recipients: [{ref:{kind:'subscription',subscriptionId:'chat'},name:'Chat',application:'chatgpt',available:true}],
                 nextCursor: null
             });
+            await command('recipients');
+            assert.deepEqual(messages[1].message.details, {recipients:[{ref:{kind:'subscription',subscriptionId:'chat'},name:'Chat',application:'chatgpt',available:true}],nextCursor:null});
+            await command('inspect {"ref":{"machineId":"machine","harness":"pi","nativeSessionId":"session"}}');
+            assert.deepEqual(messages[2].message.details, {inspected:'session'});
+            for (const [name, input] of [['send', {to:{kind:'subscription',subscriptionId:'chat'},text:'hi'}], ['reply', {replyId:'m',text:'ok'}], ['get', {messageId:'m'}]]) {
+                await command(name + ' ' + JSON.stringify(input));
+                assert.deepEqual(messages.at(-1).message.details, {method:'message.' + name, input, session:'session'});
+            }
+            for (const bad of ['', 'bogus', 'send', 'send not-json', 'get []', 'list extra']) {
+                await command(bad);
+                assert.match(messages.at(-1).message.content, /^Usage: \/coordinator list\|recipients\|inspect\|send\|reply\|get/);
+            }
+            assert.ok(messages.every((m)=>m.options.triggerTurn === false));
             await handlers.get('session_shutdown')({}, ctx);
         }
     } finally{

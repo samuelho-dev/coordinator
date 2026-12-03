@@ -243,12 +243,18 @@ func TestInstallMessagingRequiresOptIn(t *testing.T) {
 		if len(server.Args) != 1 || server.Args[0] != "claude-channel" || server.Env["COORDINATOR_CONNECTOR_CONFIG"] != config {
 			t.Fatalf("bad channel config: %+v", server)
 		}
-		command, err := os.ReadFile(filepath.Join(dest, "commands", "coordinator.md"))
+		command, err := os.ReadFile(filepath.Join(dest, "commands", "list.md"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !strings.HasPrefix(string(command), "---\ndescription: List visible recipients, sessions, their machines, and native metadata\nallowed-tools: mcp__plugin_coordinator_coordinator__session_list, mcp__plugin_coordinator_coordinator__recipient_list\n---\n") {
 			t.Fatalf("bad coordinator command: %s", command)
+		}
+		for name, tool := range map[string]string{"recipients": "recipient_list", "inspect": "session_inspect", "send": "message_send", "reply": "message_reply", "get": "message_get"} {
+			command, err := os.ReadFile(filepath.Join(dest, "commands", name+".md"))
+			if err != nil || !strings.Contains(string(command), "\nallowed-tools: mcp__plugin_coordinator_coordinator__"+tool+"\n---\n") {
+				t.Fatalf("bad %s command: %s %v", name, command, err)
+			}
 		}
 	}
 }
@@ -294,5 +300,14 @@ func TestInstallCodexSocketOptIn(t *testing.T) {
 	toml, err := os.ReadFile(filepath.Join(dest, "mcp.toml"))
 	if err != nil || !strings.Contains(string(toml), `args = ["codex-mcp"]`) || !strings.Contains(string(toml), filepath.Join(dest, "codex-config.json")) {
 		t.Fatal("missing codex MCP opt-in")
+	}
+	skill, err := os.ReadFile(filepath.Join(dest, "skills", "coordinator", "SKILL.md"))
+	if err != nil || !strings.HasPrefix(string(skill), "---\nname: coordinator\n") {
+		t.Fatalf("bad coordinator skill: %s %v", skill, err)
+	}
+	for _, section := range []string{"list", "recipients", "inspect", "send", "reply", "get"} {
+		if !strings.Contains(string(skill), "\n## "+section+"\n") {
+			t.Fatalf("coordinator skill lacks %s", section)
+		}
 	}
 }
