@@ -8,106 +8,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"time"
 
 	"github.com/samuelho-dev/coordinator/internal/wire"
 )
-
-func (r *Registry) Recipients(p wire.InspectorPrincipal, in wire.RecipientListInput) (wire.RecipientListOutput, error) {
-	out := wire.RecipientListOutput{Recipients: []wire.Recipient{}}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !r.auth(p) {
-		return out, failure(401, "Unauthorized")
-	}
-	if wire.Validate(in) != nil {
-		return out, failure(400, "Invalid recipient request")
-	}
-	r.prune()
-	after := ""
-	if in.Cursor != "" {
-		c, ok := r.recipientCursors[in.Cursor]
-		if !ok || c.owner != p.Owner {
-			return out, failure(400, "Invalid recipient cursor")
-		}
-		after = c.after
-	}
-	items := map[string]wire.Recipient{}
-	for _, s := range r.sessions {
-		if s.connector.owner != p.Owner || r.route(p.Owner, s.presence.Ref).receiver == nil {
-			continue
-		}
-		ref := wire.SessionRecipient(s.presence.Ref)
-		name := s.presence.Label
-		if name == "" {
-			name = s.presence.Ref.NativeSessionID
-		}
-		items[ref.Key()] = wire.Recipient{Ref: ref, Name: name, Application: s.presence.Ref.Harness, Available: true}
-	}
-	if r.hosted != nil {
-		subs, err := r.hosted.subscriptions.list()
-		if err != nil {
-			return out, err
-		}
-		for _, sub := range subs {
-			if sub.Owner != p.Owner {
-				continue
-			}
-			recipient, ok := r.principals[sub.PrincipalID]
-			if !ok {
-				continue
-			}
-			if _, err := r.hosted.subscription(recipient, sub.ID); err != nil {
-				continue
-			}
-			ref := wire.RecipientRef{Kind: "subscription", SubscriptionID: sub.ID}
-			expires := float64(sub.ExpiresAt.UnixMilli())
-			items[ref.Key()] = wire.Recipient{Ref: ref, Name: sub.Name, Application: "chatgpt", Available: true, ExpiresAt: &expires}
-		}
-	}
-	ids := make([]string, 0, len(items))
-	for id := range items {
-		if id > after {
-			ids = append(ids, id)
-		}
-	}
-	sort.Strings(ids)
-	last := ""
-	for _, id := range ids {
-		if len(out.Recipients) >= in.Limit {
-			break
-		}
-		out.Recipients = append(out.Recipients, items[id])
-		if size(out)+128 > wire.InspectionLimit {
-			out.Recipients = out.Recipients[:len(out.Recipients)-1]
-			if len(out.Recipients) == 0 {
-				return out, failure(413, "Recipient exceeds response limit")
-			}
-			break
-		}
-		last = id
-	}
-	if len(out.Recipients) < len(ids) {
-		id, err := randomID()
-		if err != nil {
-			return out, err
-		}
-		if len(r.recipientCursors) >= 1024 {
-			var oldest string
-			var expiry time.Time
-			for k, c := range r.recipientCursors {
-				if oldest == "" || c.expires.Before(expiry) {
-					oldest, expiry = k, c.expires
-				}
-			}
-			delete(r.recipientCursors, oldest)
-		}
-		r.recipientCursors[id] = cursor{owner: p.Owner, after: last, expires: time.Now().Add(expiryDuration)}
-		out.NextCursor = &id
-	}
-	return out, nil
-}
 
 type journalRoute struct {
 	Key, SubscriptionID, SubscriptionGeneration, Principal             string

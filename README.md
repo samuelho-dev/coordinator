@@ -14,9 +14,9 @@ It does not collect transcripts or token/cost telemetry, run agent tasks, or pro
 - Read model, activity, workspace, Git, terminal, process and program-status metadata.
 - Read CPU/memory counters from the agent's own machine/container, with explicit availability and provenance.
 
-**Messaging** — `recipient.list`, `message.send`, `message.reply` and `message.get`:
+**Messaging** — `message.send`, `message.reply` and `message.get`:
 
-- Discover exact native receivers and hosted subscriptions.
+- Address any session that `session.list` marks `messaging: true` by its exact `ref`.
 - Send, reply and track delivery correlation between native agents.
 
 MCP clients (`/mcp` or stdio) and the CLI expose the same operations. Each harness also exposes them as its native command (see [Use](#use)).
@@ -84,7 +84,6 @@ Pi/OMP adapters manage their Go child; for other hosts, supervise `connector.sh`
 
 ```sh
 coordinator list
-coordinator recipients
 printf '%s\n' '{"ref":{"machineId":"installation-uuid","harness":"omp","nativeSessionId":"session-id"}}' | coordinator inspect
 ```
 
@@ -99,7 +98,7 @@ Every harness exposes the same endpoints (`list`, `inspect`, `send`, `reply`, `g
 | Codex | `$coordinator <endpoint> [JSON]` (skill; Codex has no custom slash commands) |
 | Hermes | `/coordinator <endpoint> [JSON]` (native plugin, local sessions only; `send`/`reply`/`get` need `/coordinator enable` first) |
 
-For example, `/coordinator send {"to":<recipient ref>,"text":"hello"}`. `send` and `reply` have side effects.
+For example, `/coordinator send {"to":{"kind":"session","session":<ref from list>},"text":"hello"}`. `send` and `reply` have side effects.
 
 ### MCP
 
@@ -122,7 +121,7 @@ JSON
 printf '%s\n' '{"messageId":"message-id"}' | coordinator message get
 ```
 
-Use the recipient's discovered `ref` as `to`. Native reply tools take the original message ID as `replyId`; CLI senders are unbound.
+Send to a session that `coordinator list` marks `messaging: true`, wrapping its `ref` as `{"kind":"session","session":<ref>}`. Native reply tools take the original message ID as `replyId`; CLI senders are unbound.
 
 Replies are optional; delivery guidance says not to acknowledge acknowledgments.
 

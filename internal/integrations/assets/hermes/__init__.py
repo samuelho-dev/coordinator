@@ -258,11 +258,8 @@ class _Bridge:
 
     def endpoint(self, action, args, session_id):
         try:
-            if action == "list":
-                sessions, recipients = _cli(["list"]), _cli(["recipients"])
-                result = {"machines": sessions["machines"], "sessions": sessions["sessions"], "recipients": recipients["recipients"], "nextCursor": None}
-            elif action == "inspect":
-                result = _cli(["inspect"], args)
+            if action in ("list", "inspect"):
+                result = _cli([action], None if action == "list" else args)
             else:
                 result = json.loads(self.tool(action, args, session_id))
                 if "error" in result:

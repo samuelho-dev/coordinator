@@ -75,8 +75,6 @@ const hermesChild = `
 import json, os, sys, time
 if sys.argv[1] == 'list':
     print(json.dumps({'machines':[], 'sessions':[{'ref':{'machineId':'machine','harness':'hermes','nativeSessionId':'a'}}], 'nextCursor':None})); sys.exit(0)
-if sys.argv[1] == 'recipients':
-    print(json.dumps({'recipients':[{'name':'Chat'}], 'nextCursor':None})); sys.exit(0)
 if sys.argv[1] == 'inspect':
     print(json.dumps({'inspected':json.load(sys.stdin)['ref']['nativeSessionId']})); sys.exit(0)
 assert sys.argv[1:4] == ['receiver', '--harness', 'hermes']
@@ -154,7 +152,7 @@ assert call(send, {'to':{}, 'text':'duplicate'}, 'a')['status']=='accepted'
 assert len(h.injected)==before+1
 assert call(reply, {'replyId':'original','text':'answer'}, 'a')['params']['replyId']=='original'
 assert call(get, {'messageId':'original'}, 'b')['params']['messageId']=='original'
-assert json.loads(cmd('list')) == {'machines':[], 'sessions':[{'ref':{'machineId':'machine','harness':'hermes','nativeSessionId':'a'}}], 'recipients':[{'name':'Chat'}], 'nextCursor':None}
+assert json.loads(cmd('list')) == {'machines':[], 'sessions':[{'ref':{'machineId':'machine','harness':'hermes','nativeSessionId':'a'}}], 'nextCursor':None}
 assert json.loads(cmd('inspect {"ref":{"machineId":"machine","harness":"hermes","nativeSessionId":"x"}}')) == {'inspected':'x'}
 assert json.loads(cmd('send {"to":{},"text":"command-send"}'))['session'] == 'a'
 assert json.loads(cmd('reply {"replyId":"original","text":"answer"}'))['params']['replyId'] == 'original'

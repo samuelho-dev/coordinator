@@ -8,30 +8,40 @@ import (
 	"github.com/samuelho-dev/coordinator/internal/wire"
 )
 
-func TestRecipientsRequireLiveReceiverAndExactUnion(t *testing.T) {
+func TestListMessagingRequiresLiveReceiverAndExactUnion(t *testing.T) {
 	r, a, b, _, pub, recv := messageFixture(t)
-	out, err := r.Recipients(a, wire.RecipientListInput{Limit: 1})
-	if err != nil || len(out.Recipients) != 0 {
-		t.Fatalf("publisher without receiver: %+v %v", out, err)
+	messaging := func() bool {
+		out, err := r.List(a, wire.SessionListInput{Limit: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range out.Sessions {
+			if s.Ref == pub.Sessions[0].Ref {
+				return s.Messaging
+			}
+		}
+		t.Fatal("published session not listed")
+		return false
 	}
-	if _, err = r.Announce(b, recv); err != nil {
+	if messaging() {
+		t.Fatal("publisher without receiver is messageable")
+	}
+	if _, err := r.Announce(b, recv); err != nil {
 		t.Fatal(err)
 	}
-	out, err = r.Recipients(a, wire.RecipientListInput{Limit: 1})
-	if err != nil || len(out.Recipients) != 1 || out.Recipients[0].Ref.Key() != wire.SessionRecipient(pub.Sessions[0].Ref).Key() {
-		t.Fatalf("live receiver: %+v %v", out, err)
+	if !messaging() {
+		t.Fatal("live receiver is not messageable")
 	}
 	ref := pub.Sessions[0].Ref
-	_, err = r.SendMessage(a, wire.MessageSendInput{To: wire.RecipientRef{Kind: "session", Session: &ref, SubscriptionID: "other"}, Text: "test"})
+	_, err := r.SendMessage(a, wire.MessageSendInput{To: wire.RecipientRef{Kind: "session", Session: &ref, SubscriptionID: "other"}, Text: "test"})
 	if err == nil {
 		t.Fatal("mixed union accepted")
 	}
 	if _, err = r.Disconnect(b, wire.ConnectorDisconnect{ConnectorID: recv.ConnectorID, Incarnation: recv.Incarnation}); err != nil {
 		t.Fatal(err)
 	}
-	out, err = r.Recipients(a, wire.RecipientListInput{Limit: 1})
-	if err != nil || len(out.Recipients) != 0 {
-		t.Fatalf("disconnected receiver: %+v %v", out, err)
+	if messaging() {
+		t.Fatal("disconnected receiver is messageable")
 	}
 }
 

@@ -410,9 +410,6 @@ func ServeCodexMCP(ctx context.Context, cfg Config) error {
 		inspect: func(ctx context.Context, _ *mcp.CallToolRequest, ref wire.SessionRef) (wire.SessionInspection, error) {
 			return client.Inspect(ctx, ref)
 		},
-		recipients: func(ctx context.Context, _ *mcp.CallToolRequest, in wire.RecipientListInput) (wire.RecipientListOutput, error) {
-			return client.Recipients(ctx, in)
-		},
 		send: func(ctx context.Context, req *mcp.CallToolRequest, in wire.MessageSendInput) (wire.Message, error) {
 			caller, e := s.caller(ctx, req)
 			if e != nil {

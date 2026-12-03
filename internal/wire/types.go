@@ -331,21 +331,6 @@ type SessionListOutput struct {
 	Sessions   []ListSession `json:"sessions"`
 	NextCursor *string       `json:"nextCursor"`
 }
-type RecipientListInput struct {
-	Cursor string `json:"cursor,omitempty"`
-	Limit  int    `json:"limit"`
-}
-type Recipient struct {
-	Ref         RecipientRef `json:"ref"`
-	Name        string       `json:"name"`
-	Application string       `json:"application"`
-	Available   bool         `json:"available"`
-	ExpiresAt   *float64     `json:"expiresAt,omitempty"`
-}
-type RecipientListOutput struct {
-	Recipients []Recipient `json:"recipients"`
-	NextCursor *string     `json:"nextCursor"`
-}
 type SessionInspectInput struct {
 	Ref SessionRef `json:"ref"`
 }

@@ -21,12 +21,6 @@ func Handler(reg *Registry) http.Handler {
 			return wire.SessionListOutput{}, e
 		}
 		return reg.List(p, in)
-	}, recipients: func(ctx context.Context, req *mcp.CallToolRequest, in wire.RecipientListInput) (wire.RecipientListOutput, error) {
-		p, e := principalForMCP(req.Extra, false)
-		if e != nil {
-			return wire.RecipientListOutput{}, e
-		}
-		return reg.Recipients(p, in)
 	}, inspect: func(ctx context.Context, req *mcp.CallToolRequest, ref wire.SessionRef) (wire.SessionInspection, error) {
 		p, e := principalForMCP(req.Extra, false)
 		if e != nil {

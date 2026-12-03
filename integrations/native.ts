@@ -2,8 +2,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import type { Theme } from '@oh-my-pi/pi-tui/theme/contract'
-import type { NativeSnapshot, SessionRef, SessionListInput, RecipientListInput, Message as PeerMessage, MessageSendParams, MessageReplyParams, MessageGetInput } from './wire.generated.ts'
-import { SessionListInputSchema, SessionInspectInputSchema, RecipientListInputSchema, MessageSendParamsSchema, MessageReplyParamsSchema, MessageGetInputSchema } from './wire.generated.ts'
+import type { NativeSnapshot, SessionRef, SessionListInput, Message as PeerMessage, MessageSendParams, MessageReplyParams, MessageGetInput } from './wire.generated.ts'
+import { SessionListInputSchema, SessionInspectInputSchema, MessageSendParamsSchema, MessageReplyParamsSchema, MessageGetInputSchema } from './wire.generated.ts'
 
 const MAX_FRAME = 65536
 const MAX_PENDING = 128
@@ -25,7 +25,7 @@ export type Host = {
   on(name: 'input', handler: (event: Input, ctx: Context) => Promise<unknown>): unknown
   on(name: string, handler: (event: Event, ctx: Context) => Promise<void>): unknown
   registerCommand(name: string, options: { description: string; handler(args: string): Promise<void> }): void
-  registerTool(tool: { name: string; label: string; description: string; parameters: object; execute(id: string, params: SessionListInput | RecipientListInput | { ref: SessionRef } | MessageSendParams | MessageReplyParams | MessageGetInput, signal?: AbortSignal, onUpdate?: unknown, ctx?: Context): Promise<unknown> }): void
+  registerTool(tool: { name: string; label: string; description: string; parameters: object; execute(id: string, params: SessionListInput | { ref: SessionRef } | MessageSendParams | MessageReplyParams | MessageGetInput, signal?: AbortSignal, onUpdate?: unknown, ctx?: Context): Promise<unknown> }): void
   registerMessageRenderer(name: string, renderer: (message: { content: unknown; details?: unknown }, options: unknown, theme: Theme) => unknown): void
   sendMessage(message: { customType: string; content: string; display: boolean; details?: unknown }, options: { triggerTurn: boolean; deliverAs?: 'followUp' }): void
 }
@@ -98,7 +98,7 @@ export class NativePipe {
   }
   update(snapshot: NativeSnapshot) { this.send({ method: 'update', snapshot }) }
   acknowledge(id: string, status: 'accepted' | 'refused' | 'unknown') { this.send({ id, method: 'message_ack', ack: { status } }) }
-  request(method: 'list' | 'recipients' | 'inspect' | 'message.send' | 'message.reply' | 'message.get', data: { input?: SessionListInput; recipients?: RecipientListInput; ref?: SessionRef; send?: MessageSendParams; reply?: MessageReplyParams; get?: MessageGetInput; snapshot?: NativeSnapshot }, signal?: AbortSignal): Promise<unknown> {
+  request(method: 'list' | 'inspect' | 'message.send' | 'message.reply' | 'message.get', data: { input?: SessionListInput; ref?: SessionRef; send?: MessageSendParams; reply?: MessageReplyParams; get?: MessageGetInput; snapshot?: NativeSnapshot }, signal?: AbortSignal): Promise<unknown> {
     if (this.closed || this.pending.size >= MAX_PENDING) return Promise.reject(new Error('Coordinator unavailable'))
     if (signal?.aborted) return Promise.reject(new Error('Coordinator request aborted'))
     const id = randomUUID()
@@ -188,7 +188,7 @@ export function registerNative(host: Host, harness: 'pi' | 'omp', render: (text:
       })
     }
   }
-  const request = (method: 'list' | 'recipients' | 'inspect', data: { input?: SessionListInput; recipients?: RecipientListInput; ref?: SessionRef }, signal?: AbortSignal) => pipe ? pipe.request(method, data, signal) : Promise.reject(new Error('Coordinator unavailable'))
+  const request = (method: 'list' | 'inspect', data: { input?: SessionListInput; ref?: SessionRef }, signal?: AbortSignal) => pipe ? pipe.request(method, data, signal) : Promise.reject(new Error('Coordinator unavailable'))
   const listAll = async () => {
     const sessions: unknown[] = []
     const machines = new Map<string, { value: object; observedAt: number; staleCount: number }>()
@@ -222,23 +222,7 @@ export function registerNative(host: Host, harness: 'pi' | 'omp', render: (text:
       seen.add(page.nextCursor)
       cursor = page.nextCursor
     }
-    return { machines: [...machines].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, item]) => item.value), sessions, recipients: (await listRecipients()).recipients, nextCursor: null }
-  }
-  const listRecipients = async () => {
-    const recipients: unknown[] = []
-    const seen = new Set<string>()
-    let cursor: string | undefined
-    for (;;) {
-      const page = await request('recipients', { recipients: { limit: 100, ...(cursor ? { cursor } : {}) } })
-      if (!page || typeof page !== 'object' || !('recipients' in page) || !Array.isArray(page.recipients) || !('nextCursor' in page) || (page.nextCursor !== null && (typeof page.nextCursor !== 'string' || page.nextCursor.length === 0))) throw new Error('Invalid recipient response')
-      recipients.push(...page.recipients)
-      if (recipients.length > 4096) throw new Error('Response exceeds bound')
-      if (page.nextCursor === null) break
-      if (seen.has(page.nextCursor) || seen.size >= 4096) throw new Error('Invalid recipient cursor')
-      seen.add(page.nextCursor)
-      cursor = page.nextCursor
-    }
-    return { recipients, nextCursor: null }
+    return { machines: [...machines].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, item]) => item.value), sessions, nextCursor: null }
   }
   const message = (name: 'send' | 'reply' | 'get', params: MessageSendParams | MessageReplyParams | MessageGetInput, snapshot: NativeSnapshot, signal?: AbortSignal) => {
     if (!pipe) throw new Error('Coordinator session unavailable')
@@ -247,7 +231,7 @@ export function registerNative(host: Host, harness: 'pi' | 'omp', render: (text:
   }
   host.registerMessageRenderer('coordinator-list', (message, _options, theme) => typeof message.content === 'string' ? render(message.content, message.details !== undefined, theme) : undefined)
   const endpoints = ['list', 'inspect', 'send', 'reply', 'get'] as const
-  host.registerCommand('coordinator', { description: 'List, inspect and message visible sessions and recipients: /coordinator list|inspect|send|reply|get [JSON]', handler: async (args: string) => {
+  host.registerCommand('coordinator', { description: 'List, inspect and message visible sessions: /coordinator list|inspect|send|reply|get [JSON]', handler: async (args: string) => {
     const show = (content: string, details?: unknown) => { if (!stopped) host.sendMessage({ customType: 'coordinator-list', content, ...(details === undefined ? {} : { details }), display: true }, { triggerTurn: false }) }
     const [, name = '', json = ''] = /^(\S*)\s*([\s\S]*)$/u.exec(args.trim()) ?? []
     const endpoint = endpoints.find((item) => item === name)
@@ -264,11 +248,6 @@ export function registerNative(host: Host, harness: 'pi' | 'omp', render: (text:
     if (name === 'inspect' && (!('ref' in params) || Object.keys(params).length !== 1)) throw new Error('Invalid inspect input')
     const data = 'ref' in params ? { ref: params.ref } : { input: params as SessionListInput }
     const result = await request(name, data, signal)
-    return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result }
-  } })
-  host.registerTool({ name: 'coordinator_recipient_list', label: 'Coordinator recipient.list', description: 'List available same-owner message recipients.', parameters: RecipientListInputSchema, execute: async (_id, params, signal) => {
-    if (!('limit' in params)) throw new Error('Invalid recipient input')
-    const result = await request('recipients', { recipients: params }, signal)
     return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result }
   } })
   for (const [name, parameters, description] of [
