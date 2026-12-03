@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"flag"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -309,5 +310,52 @@ func TestInstallCodexSocketOptIn(t *testing.T) {
 		if !strings.Contains(string(skill), "\n## "+section+"\n") {
 			t.Fatalf("coordinator skill lacks %s", section)
 		}
+	}
+}
+
+var updateClaudePlugin = flag.Bool("update-claude-plugin", false, "rewrite integrations/claude from the installer")
+
+func TestClaudeMarketplacePluginIsCurrent(t *testing.T) {
+	root := filepath.Join("..", "..", "integrations", "claude")
+	want := claudeMarketplacePlugin()
+	if *updateClaudePlugin {
+		if err := os.RemoveAll(root); err != nil {
+			t.Fatal(err)
+		}
+		for name, data := range want {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, name), data, 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	got := 0
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		got++
+		name, _ := filepath.Rel(root, path)
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != string(want[name]) {
+			t.Errorf("integrations/claude/%s is stale; run go test ./cmd/coordinator -run TestClaudeMarketplacePluginIsCurrent -update-claude-plugin", name)
+		}
+		return nil
+	})
+	if err != nil || got != len(want) {
+		t.Fatalf("integrations/claude has %d files, want %d: %v", got, len(want), err)
+	}
+	var market struct {
+		Name    string `json:"name"`
+		Plugins []struct {
+			Name   string `json:"name"`
+			Source string `json:"source"`
+		} `json:"plugins"`
+	}
+	data, err := os.ReadFile(filepath.Join("..", "..", ".claude-plugin", "marketplace.json"))
+	if err != nil || json.Unmarshal(data, &market) != nil || market.Name != "coordinator" || len(market.Plugins) != 1 || market.Plugins[0].Name != "coordinator" || market.Plugins[0].Source != "./integrations/claude" {
+		t.Fatalf("bad marketplace: %s %v", data, err)
 	}
 }
