@@ -243,6 +243,13 @@ func TestInstallMessagingRequiresOptIn(t *testing.T) {
 		if len(server.Args) != 1 || server.Args[0] != "claude-channel" || server.Env["COORDINATOR_CONNECTOR_CONFIG"] != config {
 			t.Fatalf("bad channel config: %+v", server)
 		}
+		command, err := os.ReadFile(filepath.Join(dest, "commands", "coordinator.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(command), "---\ndescription: List visible recipients, sessions, their machines, and native metadata\nallowed-tools: mcp__plugin_coordinator-inspector_coordinator__session_list, mcp__plugin_coordinator-inspector_coordinator__recipient_list\n---\n") {
+			t.Fatalf("bad coordinator command: %s", command)
+		}
 	}
 }
 
