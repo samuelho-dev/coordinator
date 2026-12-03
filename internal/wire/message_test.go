@@ -27,8 +27,6 @@ func TestMessagingContract(t *testing.T) {
 		wire.ConnectorPollResult{Requests: []wire.InspectionRequest{}, Messages: []wire.Message{message}},
 		wire.NativeMessage{Version: 1, ID: "frame", Method: "message", Message: &message},
 		wire.NativeMessage{Version: 1, ID: "frame", Result: json.RawMessage(`{"id":"message","sender":"principal","to":{"kind":"session","session":{"machineId":"machine","harness":"pi","nativeSessionId":"session"}},"text":"hello","createdAt":1,"expiresAt":2,"status":"queued"}`)},
-		wire.NativeMessage{Version: 1, ID: "frame", Method: "recipients", Recipients: &wire.RecipientListInput{Limit: 10}},
-		wire.NativeMessage{Version: 1, ID: "frame", Result: json.RawMessage(`{"recipients":[],"nextCursor":null}`)},
 	}
 	for _, value := range values {
 		if err := wire.Validate(value); err != nil {
@@ -112,7 +110,7 @@ func TestRecipientContract(t *testing.T) {
 	if session.Key() == (wire.RecipientRef{Kind: "subscription", SubscriptionID: ref.Key()}).Key() {
 		t.Fatal("recipient keys collide across kinds")
 	}
-	for _, value := range []any{session, wire.RecipientRef{Kind: "subscription", SubscriptionID: "subscription"}, wire.RecipientListInput{Limit: 10}, wire.RecipientListOutput{Recipients: []wire.Recipient{}}} {
+	for _, value := range []any{session, wire.RecipientRef{Kind: "subscription", SubscriptionID: "subscription"}} {
 		if err := wire.Validate(value); err != nil {
 			t.Fatalf("%T: %v", value, err)
 		}

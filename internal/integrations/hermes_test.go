@@ -73,6 +73,10 @@ func TestHermesBridge(t *testing.T) {
 
 const hermesChild = `
 import json, os, sys, time
+if sys.argv[1] == 'list':
+    print(json.dumps({'machines':[], 'sessions':[{'ref':{'machineId':'machine','harness':'hermes','nativeSessionId':'a'}}], 'nextCursor':None})); sys.exit(0)
+if sys.argv[1] == 'inspect':
+    print(json.dumps({'inspected':json.load(sys.stdin)['ref']['nativeSessionId']})); sys.exit(0)
 assert sys.argv[1:4] == ['receiver', '--harness', 'hermes']
 sid = sys.argv[sys.argv.index('--session-id') + 1]
 assert int(sys.argv[sys.argv.index('--pid') + 1]) == os.getppid()
@@ -148,6 +152,15 @@ assert call(send, {'to':{}, 'text':'duplicate'}, 'a')['status']=='accepted'
 assert len(h.injected)==before+1
 assert call(reply, {'replyId':'original','text':'answer'}, 'a')['params']['replyId']=='original'
 assert call(get, {'messageId':'original'}, 'b')['params']['messageId']=='original'
+assert json.loads(cmd('list')) == {'machines':[], 'sessions':[{'ref':{'machineId':'machine','harness':'hermes','nativeSessionId':'a'}}], 'nextCursor':None}
+assert json.loads(cmd('inspect {"ref":{"machineId":"machine","harness":"hermes","nativeSessionId":"x"}}')) == {'inspected':'x'}
+assert json.loads(cmd('send {"to":{},"text":"command-send"}'))['session'] == 'a'
+assert json.loads(cmd('reply {"replyId":"original","text":"answer"}'))['params']['replyId'] == 'original'
+assert json.loads(cmd('get {"messageId":"original"}', 'b', 'key-b'))['session'] == 'b'
+for bad in ('bogus', 'send', 'send nope', 'get []', 'list extra'):
+    assert cmd(bad).startswith('Usage: /coordinator enable|disable|list|inspect|send|reply|get '), bad
+assert 'local session' in cmd('list', platform='telegram')
+assert cmd('get {"messageId":"original"}', 'z', 'key-z') == 'Coordinator get unavailable.'
 assert 'already bound' in cmd('enable','c','key-a')
 child_a=h.unload.__self__.children['a']
 child_b=h.unload.__self__.children['b']

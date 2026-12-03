@@ -72,7 +72,6 @@ type Registry struct {
 	journalAfterRename func() error
 	hostedCancel       context.CancelFunc
 	hostedDone         chan struct{}
-	recipientCursors   map[string]cursor
 	closed             bool
 }
 
@@ -81,7 +80,6 @@ func NewRegistry(cfg wire.InspectorConfig) (*Registry, error) {
 	r.receivers = map[string]*connector{}
 	r.messages = map[string]*messageEntry{}
 	r.messageRequests = map[string]messageRequest{}
-	r.recipientCursors = map[string]cursor{}
 	seen := map[string]bool{}
 	for _, p := range cfg.Principals {
 		var b []byte
@@ -209,11 +207,6 @@ func (r *Registry) prune() {
 	for id, c := range r.cursors {
 		if !now.Before(c.expires) {
 			delete(r.cursors, id)
-		}
-	}
-	for id, c := range r.recipientCursors {
-		if !now.Before(c.expires) {
-			delete(r.recipientCursors, id)
 		}
 	}
 	r.pruneMessages(now)

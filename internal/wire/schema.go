@@ -20,7 +20,7 @@ var schemaTypes = map[string]reflect.Type{
 	"SessionRef": reflect.TypeFor[SessionRef](), "ProcessIdentity": reflect.TypeFor[ProcessIdentity](), "Metric": reflect.TypeFor[Metric](), "MetricProvenance": reflect.TypeFor[MetricProvenance](), "MachineResources": reflect.TypeFor[MachineResources](), "SessionResources": reflect.TypeFor[SessionResources](), "SessionPresence": reflect.TypeFor[SessionPresence](), "SessionInspection": reflect.TypeFor[SessionInspection](), "InspectorConfig": reflect.TypeFor[InspectorConfig](), "ConnectorConfig": reflect.TypeFor[ConnectorConfig](), "ConnectorAnnounce": reflect.TypeFor[ConnectorAnnounce](), "ConnectorAccepted": reflect.TypeFor[ConnectorAccepted](), "ConnectorPoll": reflect.TypeFor[ConnectorPoll](), "ConnectorDisconnect": reflect.TypeFor[ConnectorDisconnect](), "ConnectorPollResult": reflect.TypeFor[ConnectorPollResult](), "ConnectorResult": reflect.TypeFor[ConnectorResult](), "SessionListInput": reflect.TypeFor[SessionListInput](), "SessionListOutput": reflect.TypeFor[SessionListOutput](), "SessionInspectInput": reflect.TypeFor[SessionInspectInput](), "ObservationError": reflect.TypeFor[ObservationError](), "ListMachine": reflect.TypeFor[ListMachine](), "ListSession": reflect.TypeFor[ListSession](), "NativeSnapshot": reflect.TypeFor[NativeSnapshot](), "NativeEvent": reflect.TypeFor[NativeEvent](), "NativeMessage": reflect.TypeFor[NativeMessage](), "NativeNotice": reflect.TypeFor[NativeNotice](),
 	"InspectorPrincipal": reflect.TypeFor[InspectorPrincipal](), "MessageCaller": reflect.TypeFor[MessageCaller](), "MessageSendParams": reflect.TypeFor[MessageSendParams](), "MessageReplyParams": reflect.TypeFor[MessageReplyParams](), "MessageSendInput": reflect.TypeFor[MessageSendInput](), "MessageReplyInput": reflect.TypeFor[MessageReplyInput](), "MessageGetInput": reflect.TypeFor[MessageGetInput](), "Message": reflect.TypeFor[Message](), "MessageRecord": reflect.TypeFor[MessageRecord](), "ConnectorMessageAck": reflect.TypeFor[ConnectorMessageAck](),
 	"InspectorOAuthConfig": reflect.TypeFor[InspectorOAuthConfig](), "InspectorOAuthBinding": reflect.TypeFor[InspectorOAuthBinding](),
-	"RecipientRef": reflect.TypeFor[RecipientRef](), "Recipient": reflect.TypeFor[Recipient](), "RecipientListInput": reflect.TypeFor[RecipientListInput](), "RecipientListOutput": reflect.TypeFor[RecipientListOutput](), "InspectorHostedConfig": reflect.TypeFor[InspectorHostedConfig](),
+	"RecipientRef": reflect.TypeFor[RecipientRef](), "InspectorHostedConfig": reflect.TypeFor[InspectorHostedConfig](),
 	"HostedEventArguments": reflect.TypeFor[HostedEventArguments](), "HostedEventDelivery": reflect.TypeFor[HostedEventDelivery](), "HostedEventSubscribeInput": reflect.TypeFor[HostedEventSubscribeInput](), "HostedEventUnsubscribeInput": reflect.TypeFor[HostedEventUnsubscribeInput](), "HostedEventSubscribeOutput": reflect.TypeFor[HostedEventSubscribeOutput](), "HostedEventData": reflect.TypeFor[HostedEventData](), "HostedEventEnvelope": reflect.TypeFor[HostedEventEnvelope](),
 }
 
@@ -143,8 +143,6 @@ func constrain(s *jsonschema.Schema, t reflect.Type) {
 			} else {
 				p.MaxItems = n(100)
 			}
-		case "recipients":
-			p.MaxItems = n(100)
 		case "callbackHosts":
 			p.MinItems = n(0)
 			p.MaxItems = n(256)
@@ -271,8 +269,7 @@ func constrain(s *jsonschema.Schema, t reflect.Type) {
 			b, _ := Schema("SessionListOutput")
 			c, _ := Schema("Message")
 			d, _ := Schema("MessageRecord")
-			e, _ := Schema("RecipientListOutput")
-			s.Properties[name] = &jsonschema.Schema{OneOf: []*jsonschema.Schema{a, b, c, d, e}}
+			s.Properties[name] = &jsonschema.Schema{OneOf: []*jsonschema.Schema{a, b, c, d}}
 		}
 		if t.Name() == "NativeMessage" && name == "ack" {
 			ack, _ := Schema("ConnectorMessageAck")

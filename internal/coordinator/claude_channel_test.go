@@ -93,9 +93,6 @@ func TestClaudeChannelSDK(t *testing.T) {
 		list: func(context.Context, *mcp.CallToolRequest, wire.SessionListInput) (wire.SessionListOutput, error) {
 			return wire.SessionListOutput{}, nil
 		},
-		recipients: func(context.Context, *mcp.CallToolRequest, wire.RecipientListInput) (wire.RecipientListOutput, error) {
-			return wire.RecipientListOutput{}, nil
-		},
 		inspect: func(context.Context, *mcp.CallToolRequest, wire.SessionRef) (wire.SessionInspection, error) {
 			return wire.SessionInspection{}, nil
 		},
