@@ -172,7 +172,7 @@ func install(args []string) (err error) {
 			if *messaging {
 				description = "Native session metadata inspector and peer messaging channel"
 			}
-			addJSON(".claude-plugin/plugin.json", map[string]string{"name": "coordinator-inspector", "version": coordinator.Version, "description": description})
+			addJSON(".claude-plugin/plugin.json", map[string]string{"name": "coordinator", "version": coordinator.Version, "description": description})
 			addJSON(".mcp.json", map[string]any{"mcpServers": map[string]any{"coordinator": mcp}})
 			// Claude names plugin MCP tools mcp__plugin_<plugin>_<server>__<tool>, replacing characters outside [a-zA-Z0-9_-] with "_".
 			files[filepath.Join("commands", "coordinator.md")] = []byte(claudeCoordinatorCommand)
@@ -260,12 +260,12 @@ func install(args []string) (err error) {
 
 const claudeCoordinatorCommand = `---
 description: List visible recipients, sessions, their machines, and native metadata
-allowed-tools: mcp__plugin_coordinator-inspector_coordinator__session_list, mcp__plugin_coordinator-inspector_coordinator__recipient_list
+allowed-tools: mcp__plugin_coordinator_coordinator__session_list, mcp__plugin_coordinator_coordinator__recipient_list
 ---
 Read-only fleet listing. Do not send, reply to, or get messages, and do not call any other tool.
 
-1. Call mcp__plugin_coordinator-inspector_coordinator__session_list with {"limit": 100}. While the result's nextCursor is not null, call it again with {"limit": 100, "cursor": "<nextCursor>"}. Stop if a cursor repeats.
-2. Call mcp__plugin_coordinator-inspector_coordinator__recipient_list the same way, following nextCursor. If it fails, report recipients as unavailable and continue.
+1. Call mcp__plugin_coordinator_coordinator__session_list with {"limit": 100}. While the result's nextCursor is not null, call it again with {"limit": 100, "cursor": "<nextCursor>"}. Stop if a cursor repeats.
+2. Call mcp__plugin_coordinator_coordinator__recipient_list the same way, following nextCursor. If it fails, report recipients as unavailable and continue.
 3. Group sessions by machine: match each session's machineScopeId to a machine's scopeId and show the machine's name, or its machineId. For each session show ref.harness, model.id, activity.state (or programStatus.state), workspace.cwd and workspace.git.branch.
 4. List recipients with name, application and availability.
 
