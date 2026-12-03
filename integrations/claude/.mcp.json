@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "coordinator": {
+      "args": [
+        "-c",
+        "cd /tmp && exec npx -y @samuelho-dev/coordinator@0.3.0-beta.19 mcp"
+      ],
+      "command": "sh"
+    }
+  }
+}

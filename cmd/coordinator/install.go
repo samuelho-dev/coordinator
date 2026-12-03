@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -299,6 +300,23 @@ func claudeCoordinatorCommands() map[string][]byte {
 		body += "allowed-tools: " + strings.Join(tools, ", ") + "\n---\n" + args + call + "\n" + fmt.Sprintf(coordinatorEndpointRules, e.name)
 		files[filepath.Join("commands", e.name+".md")] = []byte(body)
 	}
+	return files
+}
+
+// claudeMarketplacePlugin renders the committed integrations/claude plugin listed in .claude-plugin/marketplace.json.
+// It runs the npm release matching this version, which reads the existing client config or COORDINATOR_API_* environment.
+func claudeMarketplacePlugin() map[string][]byte {
+	files := claudeCoordinatorCommands()
+	encode := func(v any) []byte {
+		var b bytes.Buffer
+		e := json.NewEncoder(&b)
+		e.SetEscapeHTML(false)
+		e.SetIndent("", "  ")
+		_ = e.Encode(v)
+		return b.Bytes()
+	}
+	files[filepath.Join(".claude-plugin", "plugin.json")] = encode(map[string]string{"name": "coordinator", "version": coordinator.Version, "description": "Coordinator commands and MCP tools for listing, inspecting and messaging native agent sessions", "license": "MIT"})
+	files[".mcp.json"] = encode(map[string]any{"mcpServers": map[string]any{"coordinator": map[string]any{"command": "sh", "args": []string{"-c", "cd /tmp && exec npx -y @samuelho-dev/coordinator@" + coordinator.Version + " mcp"}}}})
 	return files
 }
 

@@ -1,0 +1,6 @@
+{
+  "description": "Coordinator commands and MCP tools for listing, inspecting and messaging native agent sessions",
+  "license": "MIT",
+  "name": "coordinator",
+  "version": "0.3.0-beta.19"
+}

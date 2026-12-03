@@ -1,0 +1,11 @@
+{
+  "name": "coordinator",
+  "owner": {"name": "samuelho-dev"},
+  "plugins": [
+    {
+      "name": "coordinator",
+      "source": "./integrations/claude",
+      "description": "Coordinator commands and MCP tools for listing, inspecting and messaging native agent sessions"
+    }
+  ]
+}

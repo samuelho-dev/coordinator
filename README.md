@@ -69,6 +69,13 @@ PRIVATE="${XDG_CONFIG_HOME:-$HOME/.config}/coordinator"
 coordinator install --target "$TARGET" --destination "$PRIVATE/$TARGET-host"
 ```
 
+Claude Code can instead install the commands and MCP tools from this repository's marketplace, using the client config above (or `COORDINATOR_API_URL`/`COORDINATOR_API_TOKEN`). It does not install hooks, so no presence is published from that session:
+
+```sh
+claude plugin marketplace add samuelho-dev/coordinator
+claude plugin install coordinator@coordinator
+```
+
 Use a new destination; add `--dry-run` to preview. Follow the printed activation instructions:
 
 | Host | Activation |
