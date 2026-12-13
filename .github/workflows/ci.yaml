@@ -12,7 +12,7 @@ concurrency:
 jobs:
   supplementary:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
+    runs-on: coordinator-runners
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -22,12 +22,15 @@ jobs:
         with:
           node-version: '24'
       - run: npm install --global pnpm@11.9.0
+      # setup-bun and setup-go cache in GitHub's Actions cache unless told not to.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.4'
+          no-cache: true
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
+          cache: false
       - run: pnpm install --frozen-lockfile
       - run: go run ./cmd/build
       - run: go test -race ./...
@@ -39,16 +42,21 @@ jobs:
         run: go run ./cmd/smoke
 
   native:
+    name: native (${{ matrix.target }})
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {runner: ubuntu-24.04, target: linux-x64}
-          - {runner: macos-15-intel, target: darwin-x64}
-          - {runner: macos-15, target: darwin-arm64}
+          - {runner: [coordinator-runners], target: linux-x64}
+          # darwin-x64 runs under Rosetta 2 on the Apple-silicon Mac mini.
+          - {runner: [self-hosted, macOS, ARM64, mac-mini], target: darwin-x64}
+          - {runner: [self-hosted, macOS, ARM64, mac-mini], target: darwin-arm64}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -57,12 +65,15 @@ jobs:
         with:
           node-version: '24'
       - run: npm install --global pnpm@11.9.0
+      # setup-bun and setup-go cache in GitHub's Actions cache unless told not to.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.4'
+          no-cache: true
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
+          cache: false
       - run: pnpm install --frozen-lockfile
       - run: go run ./cmd/build
         env:
@@ -77,29 +88,32 @@ jobs:
       - run: go run ./cmd/smoke
         env:
           COORDINATOR_BINARY: dist/bin/${{ matrix.target }}/coordinator
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: samuelho-dev/git-flow/.github/actions/garage-artifact@b2514bc3477a7b4a7c09379931fe2790b8398833
         with:
+          operation: upload
           name: binary-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}
           path: dist/bin/${{ matrix.target }}/coordinator
           if-no-files-found: error
-          retention-days: 30
       - name: Archive accepted native binary
         run: |
           mkdir -p binary-evidence
           tar -czf binary-evidence/coordinator-${{ matrix.target }}.tar.gz -C dist/bin/${{ matrix.target }} coordinator -C "$GITHUB_WORKSPACE" LICENSE
-          (cd binary-evidence && shasum -a 256 *.tar.gz > SHA256SUMS-${{ matrix.target }})
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+          (cd binary-evidence && shasum -a 256 coordinator-${{ matrix.target }}.tar.gz > SHA256SUMS-${{ matrix.target }})
+      - uses: samuelho-dev/git-flow/.github/actions/garage-artifact@b2514bc3477a7b4a7c09379931fe2790b8398833
         with:
+          operation: upload
           name: binary-archive-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}
           path: binary-evidence/
           if-no-files-found: error
-          retention-days: 30
 
   npm-package:
     needs: [native]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
+    runs-on: coordinator-runners
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -109,20 +123,24 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: npm install --global pnpm@11.9.0
+      # setup-bun and setup-go cache in GitHub's Actions cache unless told not to.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.4'
+          no-cache: true
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
+          cache: false
       - run: pnpm install --frozen-lockfile
       - name: Cross-build the linux-arm64 executable (never executed on arm64 hardware)
         run: go run ./cmd/build
         env:
           COORDINATOR_BUILD_TARGETS: linux-arm64
           COORDINATOR_IMAGE_SHA: ${{ github.sha }}
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: samuelho-dev/git-flow/.github/actions/garage-artifact@b2514bc3477a7b4a7c09379931fe2790b8398833
         with:
+          operation: download
           pattern: binary-*-${{ github.sha }}-${{ github.run_attempt }}
           path: binaries
       - name: Assemble the three accepted native executables
@@ -153,29 +171,32 @@ jobs:
           jq -e '.name == "@samuelho-dev/coordinator" and .private != true and (.version | test("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)-beta\\.[1-9][0-9]*$"))' "$RUNNER_TEMP/packed-package.json"
           HASH="$(sha256sum npm-evidence/package.tgz | cut -d' ' -f1)"
           jq -n --slurpfile package "$RUNNER_TEMP/packed-package.json" --arg repo "$REPOSITORY" --arg sha "$SOURCE_SHA" --arg run "$RUN_ID" --arg attempt "$RUN_ATTEMPT" --arg hash "$HASH" '{repository:$repo,sourceSha:$sha,ciRunId:$run,ciRunAttempt:$attempt,gate:"npm-package",packageName:$package[0].name,packageVersion:$package[0].version,archiveSha256:$hash,acceptance:"production-only-packed-native-install"}' > npm-evidence/npm.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: samuelho-dev/git-flow/.github/actions/garage-artifact@b2514bc3477a7b4a7c09379931fe2790b8398833
         with:
+          operation: upload
           name: npm-${{ github.sha }}-${{ github.run_attempt }}
           path: npm-evidence/
           if-no-files-found: error
-          retention-days: 30
       - name: Archive cross-built linux-arm64 executable
         run: |
           set -euo pipefail
           mkdir -p binary-evidence
           tar -czf binary-evidence/coordinator-linux-arm64.tar.gz -C dist/bin/linux-arm64 coordinator -C "$GITHUB_WORKSPACE" LICENSE
-          (cd binary-evidence && shasum -a 256 *.tar.gz > SHA256SUMS-linux-arm64)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+          (cd binary-evidence && shasum -a 256 coordinator-linux-arm64.tar.gz > SHA256SUMS-linux-arm64)
+      - uses: samuelho-dev/git-flow/.github/actions/garage-artifact@b2514bc3477a7b4a7c09379931fe2790b8398833
         with:
+          operation: upload
           name: binary-archive-linux-arm64-${{ github.sha }}-${{ github.run_attempt }}
           path: binary-evidence/
           if-no-files-found: error
-          retention-days: 30
 
   chart:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
+    runs-on: coordinator-runners
     timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -217,8 +238,9 @@ jobs:
           helm template packaged "chart-evidence/coordinator-$VERSION.tgz" -f "$VALUES" > "$RUNNER_TEMP/packaged-render.yaml"
           HASH="$(sha256sum "chart-evidence/coordinator-$VERSION.tgz" | cut -d' ' -f1)"
           jq -n --arg repo "$REPOSITORY" --arg sha "$SOURCE_SHA" --arg run "$RUN_ID" --arg version "$VERSION" --arg hash "$HASH" '{repository:$repo,sourceSha:$sha,ciRunId:$run,gate:"chart",chartVersion:$version,chartArchiveSha256:$hash}' > chart-evidence/chart.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: samuelho-dev/git-flow/.github/actions/garage-artifact@b2514bc3477a7b4a7c09379931fe2790b8398833
         with:
+          operation: upload
           name: chart-${{ github.sha }}
           path: chart-evidence/
           if-no-files-found: error
@@ -251,11 +273,31 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: echo "image=ghcr.io/${REPOSITORY,,}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+        with:
+          # The layer cache is the in-cluster build-cache registry (ai-dev-env
+          # deploy/helm/applications/cicd/build-cache), which serves plain HTTP.
+          buildkitd-config-inline: |
+            [registry."build-cache.build-cache.svc.cluster.local:5000"]
+              http = true
       - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # coordinator-dind-runners pods carry the build-cache login. `docker login` validates
+      # through dind's daemon, which reaches registries over HTTPS only, so the login goes
+      # straight into the Docker config Buildx passes to BuildKit.
+      - name: Log in to the build cache
+        run: |
+          set -euo pipefail
+          : "${BUILD_CACHE_USERNAME:?missing: the runner pool provides the build-cache login}"
+          : "${BUILD_CACHE_PASSWORD:?missing: the runner pool provides the build-cache login}"
+          auth=$(printf '%s:%s' "$BUILD_CACHE_USERNAME" "$BUILD_CACHE_PASSWORD" | base64 -w0)
+          echo "::add-mask::$auth"
+          config="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+          jq --arg auth "$auth" '.auths["build-cache.build-cache.svc.cluster.local:5000"].auth = $auth' \
+            "$config" > "$config.new"
+          mv "$config.new" "$config"
       - id: build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
@@ -270,8 +312,8 @@ jobs:
           platforms: linux/amd64
           provenance: true
           sbom: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=registry,ref=build-cache.build-cache.svc.cluster.local:5000/coordinator/buildcache:inspector
+          cache-to: type=registry,ref=build-cache.build-cache.svc.cluster.local:5000/coordinator/buildcache:inspector,mode=max,ignore-error=true
       - name: Prove read-only inspector in exact production image
         env:
           IMAGE: ${{ steps.coordinates.outputs.image }}@${{ steps.build.outputs.digest }}
@@ -341,8 +383,33 @@ jobs:
         run: |
           mkdir -p release-evidence
           jq -n --arg repository "$REPOSITORY" --arg sha "$SOURCE_SHA" --arg image "$IMAGE_REPOSITORY" --arg digest "$IMAGE_DIGEST" --arg run "$RUN_ID" '{repository:$repository,sourceSha:$sha,imageRepository:$image,imageDigest:$digest,ciRunId:$run,platform:"linux/amd64",protocol:"2026-07-28",product:"native-session-inspector",acceptance:"ephemeral-authenticated-read-only-inspection"}' > release-evidence/image.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: samuelho-dev/git-flow/.github/actions/garage-artifact@b2514bc3477a7b4a7c09379931fe2790b8398833
         with:
+          operation: upload
           name: image-${{ github.sha }}
           path: release-evidence/image.json
           if-no-files-found: error
+
+  dispatch-npm-release:
+    needs: [supplementary, native, chart, npm-package, publish]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: coordinator-runners
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Dispatch npm release for this exact green CI run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          VERSION="$(jq -er '.version' package.json)"
+          gh workflow run npm-release.yaml --repo "$REPOSITORY" --ref main -f source_sha="$SOURCE_SHA" -f ci_run_id="$RUN_ID" -f ci_run_attempt="$RUN_ATTEMPT" -f version="$VERSION"
