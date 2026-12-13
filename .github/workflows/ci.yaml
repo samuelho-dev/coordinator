@@ -47,13 +47,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # The Mac mini runner's PATH finds Nix's clang first. It has no macOS SDK, so
+        # cgo links fail on -lresolv; Apple's clang is the one GitHub's macOS images used.
         include:
-          - {runner: [coordinator-runners], target: linux-x64}
+          - {runner: [coordinator-runners], target: linux-x64, cc: gcc}
           # darwin-x64 runs under Rosetta 2 on the Apple-silicon Mac mini.
-          - {runner: [self-hosted, macOS, ARM64, mac-mini], target: darwin-x64}
-          - {runner: [self-hosted, macOS, ARM64, mac-mini], target: darwin-arm64}
+          - {runner: [self-hosted, macOS, ARM64, mac-mini], target: darwin-x64, cc: /usr/bin/clang}
+          - {runner: [self-hosted, macOS, ARM64, mac-mini], target: darwin-arm64, cc: /usr/bin/clang}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    env:
+      CC: ${{ matrix.cc }}
     permissions:
       contents: read
       id-token: write
