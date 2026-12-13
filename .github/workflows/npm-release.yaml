@@ -1,9 +1,9 @@
-name: Publish npm beta
+name: Stage npm beta
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  # CI's dispatch-npm-release job starts this for its own green main run. npm trusted
+  # publishing accepts only GitHub-hosted runners, and tokens lose direct publish in January
+  # 2027, so the homelab runner stages the version with a stage-only token from 1Password. A
+  # maintainer approves it with 2FA on npmjs.com (Staged Packages) to publish it.
   workflow_dispatch:
     inputs:
       source_sha:
@@ -12,6 +12,10 @@ on:
         type: string
       ci_run_id:
         description: Successful exact-source CI run containing the accepted npm tarball
+        required: true
+        type: string
+      ci_run_attempt:
+        description: Attempt of that CI run
         required: true
         type: string
       version:
@@ -25,91 +29,85 @@ concurrency:
   cancel-in-progress: false
 jobs:
   resolve:
-    if: (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'push') || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    runs-on: coordinator-runners
+    timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     outputs:
-      source_sha: ${{ steps.resolve.outputs.source_sha }}
-      ci_run_id: ${{ steps.resolve.outputs.ci_run_id }}
-      version: ${{ steps.resolve.outputs.version }}
       skip: ${{ steps.resolve.outputs.skip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.source_sha }}
+          ref: ${{ inputs.source_sha }}
           persist-credentials: false
-      - name: Resolve exact main source, CI run and version
+      - name: Wait for the exact CI run, then decide whether this version still needs publishing
         id: resolve
         env:
-          EVENT: ${{ github.event_name }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-          IN_SHA: ${{ inputs.source_sha }}
-          IN_RUN: ${{ inputs.ci_run_id }}
-          IN_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ inputs.source_sha }}
+          CI_RUN: ${{ inputs.ci_run_id }}
+          ATTEMPT: ${{ inputs.ci_run_attempt }}
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          if [ "$EVENT" = workflow_run ]; then SHA="$RUN_SHA"; RUN="$RUN_ID"; VERSION="$(jq -r .version package.json)"; else SHA="$IN_SHA"; RUN="$IN_RUN"; VERSION="$IN_VERSION"; fi
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ && "$CI_RUN" =~ ^[0-9]+$ && "$ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          test "$(git rev-parse HEAD)" = "$SHA"
+          test "$(jq -r .version package.json)" = "$VERSION"
+          # The dispatching job is CI's last, so its run completes moments after it starts this one.
+          for poll in $(seq 60); do
+            gh api "repos/$REPOSITORY/actions/runs/$CI_RUN/attempts/$ATTEMPT" > "$RUNNER_TEMP/ci.json"
+            if [ "$(jq -r .status "$RUNNER_TEMP/ci.json")" = completed ]; then break; fi
+            if [ "$poll" = 60 ]; then echo "CI run $CI_RUN attempt $ATTEMPT did not complete within 10 minutes" >&2; exit 1; fi
+            sleep 10
+          done
+          jq -e '.conclusion == "success"' "$RUNNER_TEMP/ci.json"
           SKIP=false
-          # Automatic runs publish only unreleased beta versions; re-running CI on an already published version is a no-op.
-          if [ "$EVENT" = workflow_run ]; then
-            if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.[1-9][0-9]*$ ]]; then echo "::notice::package version $VERSION is not a beta; nothing to publish automatically"; SKIP=true; fi
-            if [ "$SKIP" = false ]; then
-              STATUS="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "https://registry.npmjs.org/@samuelho-dev%2fcoordinator/$VERSION")"
-              if [ "$STATUS" = 200 ]; then echo "::notice::$VERSION is already published; nothing to do"; SKIP=true; elif [ "$STATUS" != 404 ]; then echo "registry lookup inconclusive (HTTP $STATUS)" >&2; exit 1; fi
-            fi
+          # Only unreleased beta versions publish; dispatching an already published version is a no-op.
+          if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.[1-9][0-9]*$ ]]; then echo "::notice::package version $VERSION is not a beta; nothing to publish"; SKIP=true; fi
+          if [ "$SKIP" = false ]; then
+            STATUS="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "https://registry.npmjs.org/@samuelho-dev%2fcoordinator/$VERSION")"
+            if [ "$STATUS" = 200 ]; then echo "::notice::$VERSION is already published; nothing to do"; SKIP=true; elif [ "$STATUS" != 404 ]; then echo "registry lookup inconclusive (HTTP $STATUS)" >&2; exit 1; fi
           fi
-          {
-            echo "source_sha=$SHA"
-            echo "ci_run_id=$RUN"
-            echo "version=$VERSION"
-            echo "skip=$SKIP"
-          } >> "$GITHUB_OUTPUT"
+          echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: resolve
     if: github.ref == 'refs/heads/main' && needs.resolve.outputs.skip != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: coordinator-runners
     timeout-minutes: 30
     environment: npm-public
     permissions:
       contents: read
       actions: read
-      id-token: write
+      id-token: write # Short-lived Garage URLs for the CI run's npm evidence.
     steps:
       - name: Require approved public exact-source producer
-        id: producer
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          SHA: ${{ needs.resolve.outputs.source_sha }}
-          CI_RUN: ${{ needs.resolve.outputs.ci_run_id }}
-          VERSION: ${{ needs.resolve.outputs.version }}
+          SHA: ${{ inputs.source_sha }}
+          CI_RUN: ${{ inputs.ci_run_id }}
+          ATTEMPT: ${{ inputs.ci_run_attempt }}
         run: |
           set -euo pipefail
-          [[ "$SHA" =~ ^[0-9a-f]{40}$ && "$CI_RUN" =~ ^[0-9]+$ && "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.[1-9][0-9]*$ ]]
-          gh api "repos/$REPOSITORY" --jq '.visibility' | { read -r visibility; test "$visibility" = public; } || { echo 'Public npm provenance requires a public source repository; this workflow never changes visibility.' >&2; exit 1; }
+          gh api "repos/$REPOSITORY" --jq '.visibility' | { read -r visibility; test "$visibility" = public; } || { echo 'The public package publishes only from the public source repository; this workflow never changes visibility.' >&2; exit 1; }
           test "$GITHUB_SHA" = "$SHA"
           test "$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$SHA"
-          gh api "repos/$REPOSITORY/actions/runs/$CI_RUN" > "$RUNNER_TEMP/ci.json"
+          gh api "repos/$REPOSITORY/actions/runs/$CI_RUN/attempts/$ATTEMPT" > "$RUNNER_TEMP/ci.json"
           jq -e --arg repo "$REPOSITORY" --arg sha "$SHA" '.repository.full_name == $repo and .head_repository.full_name == $repo and .head_sha == $sha and .head_branch == "main" and .path == ".github/workflows/ci.yaml" and (.event == "push" or .event == "workflow_dispatch") and .status == "completed" and .conclusion == "success"' "$RUNNER_TEMP/ci.json"
-          ATTEMPT="$(jq -er '.run_attempt | tostring' "$RUNNER_TEMP/ci.json")"
-          gh api --paginate "repos/$REPOSITORY/actions/runs/$CI_RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq '.jobs[] | {name,conclusion}' | jq -s -e 'all(.[]; .conclusion == "success") and any(.[]; .name == "supplementary") and any(.[]; .name == "chart") and any(.[]; .name == "npm-package") and any(.[]; .name == "publish") and ([.[] | select(.name | startswith("native ("))] | length == 4)'
-          NAME="npm-$SHA-$ATTEMPT"
-          gh api --paginate "repos/$REPOSITORY/actions/runs/$CI_RUN/artifacts?per_page=100" --jq '.artifacts[]' | jq -s -e --arg name "$NAME" '[.[] | select(.name == $name and .expired == false)] | if length == 1 then .[0] else error("missing unique unexpired npm artifact; rerun CI") end' > "$RUNNER_TEMP/artifact.json"
-          echo "name=$NAME" >> "$GITHUB_OUTPUT"
-          echo "attempt=$ATTEMPT" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+          gh api --paginate "repos/$REPOSITORY/actions/runs/$CI_RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq '.jobs[] | {name,conclusion}' | jq -s -e 'all(.[]; .conclusion == "success") and any(.[]; .name == "supplementary") and any(.[]; .name == "chart") and any(.[]; .name == "npm-package") and any(.[]; .name == "publish") and ([.[] | select(.name | startswith("native ("))] | length == 3)'
+      - uses: samuelho-dev/git-flow/.github/actions/garage-artifact@b2514bc3477a7b4a7c09379931fe2790b8398833
         with:
-          name: ${{ steps.producer.outputs.name }}
-          run-id: ${{ needs.resolve.outputs.ci_run_id }}
-          github-token: ${{ github.token }}
+          operation: download
+          name: npm-${{ inputs.source_sha }}-${{ inputs.ci_run_attempt }}
           path: npm-evidence
+          run-id: ${{ inputs.ci_run_id }}
+          run-attempt: ${{ inputs.ci_run_attempt }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.resolve.outputs.source_sha }}
+          ref: ${{ inputs.source_sha }}
           persist-credentials: false
           path: source
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -117,16 +115,15 @@ jobs:
           node-version: '24'
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Pin OIDC-capable npm CLI
+      - name: Pin an npm CLI with staged publishing (11.15.0 or later)
         run: npm install --global npm@11.21.0 --ignore-scripts --registry=https://registry.npmjs.org
       - name: Verify accepted archive, metadata, and registry preconditions
         env:
-          GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          SHA: ${{ needs.resolve.outputs.source_sha }}
-          CI_RUN: ${{ needs.resolve.outputs.ci_run_id }}
-          ATTEMPT: ${{ steps.producer.outputs.attempt }}
-          VERSION: ${{ needs.resolve.outputs.version }}
+          SHA: ${{ inputs.source_sha }}
+          CI_RUN: ${{ inputs.ci_run_id }}
+          ATTEMPT: ${{ inputs.ci_run_attempt }}
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           test "$(git -C source rev-parse HEAD)" = "$SHA"
@@ -140,35 +137,40 @@ jobs:
           # npm normalizes bin targets (for example ./dist -> dist); compare the public contract, not bytes.
           jq -e --slurpfile source source/package.json 'def contract: {name,version,private:(.private // false),type,license,engines,repository,dependencies,optionalDependencies,peerDependencies,peerDependenciesMeta,exports,bin:(.bin | map_values(sub("^\\./";""))),pi,omp,files,publishConfig}; contract == ($source[0] | contract)' "$RUNNER_TEMP/package.json"
           STATUS="$(curl --silent --show-error --output "$RUNNER_TEMP/registry-package.json" --write-out '%{http_code}' 'https://registry.npmjs.org/@samuelho-dev%2fcoordinator')"
-          test "$STATUS" = 200 || { echo 'Trusted publishing requires an existing public package and an npmjs.com trusted publisher for npm-release.yaml / npm-public. First publication requires operator authentication and the exact verified CI tarball. See README.md#first-npm-publication.' >&2; exit 1; }
+          test "$STATUS" = 200 || { echo 'Publishing requires the existing public package; its first publication is done by hand from the exact verified CI tarball.' >&2; exit 1; }
           jq -e '.name == "@samuelho-dev/coordinator"' "$RUNNER_TEMP/registry-package.json"
           STATUS="$(curl --silent --show-error --output "$RUNNER_TEMP/registry-version.json" --write-out '%{http_code}' "https://registry.npmjs.org/@samuelho-dev%2fcoordinator/$VERSION")"
           test "$STATUS" = 404 || { echo "Refusing existing version or inconclusive registry lookup (HTTP $STATUS)." >&2; exit 1; }
-      - name: Publish only the accepted tarball with public provenance
+      # A granular token with "Read and write (stage only)" on this package and no 2FA bypass:
+      # it can stage versions, never publish them. export-env: false keeps it out of the job
+      # environment; it becomes a masked step output that only the staging step binds.
+      - name: Load the npm stage-only token
+        id: npm
+        uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
+        with:
+          export-env: false
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          NPM_TOKEN: op://Dev/npm-coordinator/stage-token
+      - name: Stage only the accepted tarball
         working-directory: npm-evidence
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          SHA: ${{ needs.resolve.outputs.source_sha }}
-          VERSION: ${{ needs.resolve.outputs.version }}
+          SHA: ${{ inputs.source_sha }}
+          VERSION: ${{ inputs.version }}
+          CI_RUN: ${{ inputs.ci_run_id }}
+          NODE_AUTH_TOKEN: ${{ steps.npm.outputs.NPM_TOKEN }}
         run: |
           set -euo pipefail
           test "$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$SHA"
           test "$(sha256sum package.tgz | cut -d' ' -f1)" = "$(jq -r .archiveSha256 npm.json)"
-          npm publish ./package.tgz --ignore-scripts --access public --tag beta --provenance --registry=https://registry.npmjs.org
-      - name: Verify published version and tarball integrity
-        working-directory: npm-evidence
-        env:
-          VERSION: ${{ needs.resolve.outputs.version }}
-          SHA: ${{ needs.resolve.outputs.source_sha }}
-        run: |
-          set -euo pipefail
-          INTEGRITY="sha512-$(openssl dgst -sha512 -binary package.tgz | openssl base64 -A)"
-          for attempt in {1..120}; do
-            STATUS="$(curl --silent --show-error --output "$RUNNER_TEMP/published.json" --write-out '%{http_code}' "https://registry.npmjs.org/@samuelho-dev%2fcoordinator/$VERSION")"
-            if [ "$STATUS" = 200 ]; then break; fi
-            if [ "$STATUS" != 404 ] || [ "$attempt" = 120 ]; then echo "Registry verification failed (HTTP $STATUS)." >&2; exit 1; fi
-            sleep 10
-          done
-          jq -e --arg version "$VERSION" --arg integrity "$INTEGRITY" '.name == "@samuelho-dev/coordinator" and .version == $version and .dist.integrity == $integrity' "$RUNNER_TEMP/published.json"
-          printf 'Published and verified `@samuelho-dev/coordinator@%s` under `beta` from CI `%s`, source `%s`, SHA256 `%s`. No rebuild or visibility change.\n' "$VERSION" '${{ needs.resolve.outputs.ci_run_id }}' "$SHA" "$(jq -r .archiveSha256 npm.json)" >> "$GITHUB_STEP_SUMMARY"
+          # This job can mint GitHub OIDC tokens (for Garage), and npm tries trusted publishing
+          # before tokens. Trusted publishing rejects self-hosted runners, so npm gets no OIDC.
+          npm_() { env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN npm "$@" --registry=https://registry.npmjs.org; }
+          staged() { npm_ stage list @samuelho-dev/coordinator --json | jq -e --arg version "$VERSION" '[.. | objects | select(.version? == $version)] | length > 0' >/dev/null; }
+          # A version can be staged once; a re-dispatched run finds it waiting for approval.
+          if staged; then echo "::notice::$VERSION is already staged; approve it on npmjs.com"; exit 0; fi
+          npm_ stage publish ./package.tgz --ignore-scripts --access public --tag beta
+          staged
+          printf 'Staged `@samuelho-dev/coordinator@%s` under `beta` from CI `%s`, source `%s`, SHA256 `%s`. Approve it with 2FA on npmjs.com (Staged Packages) to publish it.\n' "$VERSION" "$CI_RUN" "$SHA" "$(jq -r .archiveSha256 npm.json)" >> "$GITHUB_STEP_SUMMARY"

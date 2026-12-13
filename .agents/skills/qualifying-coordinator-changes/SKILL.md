@@ -10,7 +10,7 @@ description: Qualifies Coordinator changes and diagnoses its live fleet, coverin
 1. Run the README source gates once, serially: `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm check`, `go test -race ./...`, `go vet ./...`, then `pnpm smoke`.
 2. `cmd/build` targets linux-x64, linux-arm64, darwin-x64 and darwin-arm64. Darwin needs a real macOS SDK with cgo; never ship placeholder platform artifacts. A release package needs all four real binaries.
 3. Qualify the package the way CI does: `npm pack --ignore-scripts` (pnpm pack has stripped executable modes), then `go run ./cmd/package-smoke --release <package.tgz>`. Install that exact tarball, never the directory.
-4. Publishing is CI's job (`npm-release.yaml` publishes beta versions after a green main run). Publishing or tagging by hand needs explicit authorization.
+4. Publishing is CI's job: after a green main run, `npm-release.yaml` stages the beta version with a stage-only token, and a maintainer approves it with 2FA on npmjs.com. Publishing or tagging by hand needs explicit authorization.
 
 ## Messaging round trip
 
