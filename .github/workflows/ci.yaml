@@ -45,7 +45,6 @@ jobs:
       matrix:
         include:
           - {runner: ubuntu-24.04, target: linux-x64}
-          - {runner: ubuntu-24.04-arm, target: linux-arm64}
           - {runner: macos-15-intel, target: darwin-x64}
           - {runner: macos-15, target: darwin-arm64}
     runs-on: ${{ matrix.runner }}
@@ -117,15 +116,19 @@ jobs:
         with:
           go-version-file: go.mod
       - run: pnpm install --frozen-lockfile
-      - run: go run ./cmd/build
+      - name: Cross-build the linux-arm64 executable (never executed on arm64 hardware)
+        run: go run ./cmd/build
+        env:
+          COORDINATOR_BUILD_TARGETS: linux-arm64
+          COORDINATOR_IMAGE_SHA: ${{ github.sha }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: binary-*-${{ github.sha }}-${{ github.run_attempt }}
           path: binaries
-      - name: Assemble all four accepted native executables
+      - name: Assemble the three accepted native executables
         run: |
           set -euo pipefail
-          for target in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
+          for target in linux-x64 darwin-x64 darwin-arm64; do
             install -m 0755 "binaries/binary-$target-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT/coordinator" "dist/bin/$target/coordinator" -D
           done
       - name: Pack the built public payload once
@@ -154,6 +157,18 @@ jobs:
         with:
           name: npm-${{ github.sha }}-${{ github.run_attempt }}
           path: npm-evidence/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Archive cross-built linux-arm64 executable
+        run: |
+          set -euo pipefail
+          mkdir -p binary-evidence
+          tar -czf binary-evidence/coordinator-linux-arm64.tar.gz -C dist/bin/linux-arm64 coordinator -C "$GITHUB_WORKSPACE" LICENSE
+          (cd binary-evidence && shasum -a 256 *.tar.gz > SHA256SUMS-linux-arm64)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: binary-archive-linux-arm64-${{ github.sha }}-${{ github.run_attempt }}
+          path: binary-evidence/
           if-no-files-found: error
           retention-days: 30
 
