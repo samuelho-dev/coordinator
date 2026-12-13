@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -178,6 +179,39 @@ func TestNativeListPreservesPagination(t *testing.T) {
 	second := page("second", *first.NextCursor)
 	if second.NextCursor != nil || second.Sessions[0].Ref == first.Sessions[0].Ref {
 		t.Fatal("continuation did not advance to the second session")
+	}
+	input.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNativeReplyExplainsDisabledMessaging(t *testing.T) {
+	in, input := io.Pipe()
+	output, out := io.Pipe()
+	defer output.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- RunNative(ctx, Config{ConnectorConfig: wire.ConnectorConfig{InspectorURL: "http://127.0.0.1:1", APIToken: "disabled-token-12345"}, MachineID: "machine"}, "omp", os.Getppid(), in, out)
+	}()
+	if err := json.NewEncoder(input).Encode(wire.NativeMessage{Version: 1, ID: "reply", Method: "message.reply", Reply: &wire.MessageReplyParams{ReplyID: "message", Text: "hi"}}); err != nil {
+		t.Fatal(err)
+	}
+	scanner := bufio.NewScanner(output)
+	var reply *wire.NativeError
+	for reply == nil && scanner.Scan() {
+		var frame wire.NativeMessage
+		if json.Unmarshal(scanner.Bytes(), &frame) == nil && frame.ID == "reply" {
+			reply = frame.Error
+			if reply == nil {
+				t.Fatal("reply succeeded with messaging disabled")
+			}
+		}
+	}
+	if reply == nil || !strings.Contains(reply.Message, `set "messaging": true`) {
+		t.Fatalf("reply error does not explain disabled messaging: %+v", reply)
 	}
 	input.Close()
 	if err := <-done; err != nil {

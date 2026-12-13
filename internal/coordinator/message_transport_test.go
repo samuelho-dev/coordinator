@@ -94,6 +94,15 @@ func TestScopedMessageSchemaRejectsCaller(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatal("handler invoked")
 	}
+	tools, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name == "message.reply" {
+			t.Fatal("reader without a reply handler exposes message.reply")
+		}
+	}
 }
 
 func TestSourceDeliveryAndOptIn(t *testing.T) {

@@ -120,22 +120,25 @@ func makeMCP(reader mcpReader, options *mcp.ServerOptions) *mcp.Server {
 		out, e := reader.send(ctx, req, in)
 		return messageToolResult(out, e), nil
 	})
-	s.AddTool(&mcp.Tool{Name: "message.reply", Description: "Reply to a peer message using its original id as replyId. This has side effects.", InputSchema: replyIn, OutputSchema: output(messageOut)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		var in wire.MessageReplyInput
-		var e error
-		if reader.bound {
-			var p wire.MessageReplyParams
-			p, e = wire.Decode[wire.MessageReplyParams](bytes.NewReader(req.Params.Arguments), httpLimit)
-			in = wire.MessageReplyInput{ReplyID: p.ReplyID, Text: p.Text, RequestID: p.RequestID}
-		} else {
-			in, e = wire.Decode[wire.MessageReplyInput](bytes.NewReader(req.Params.Arguments), httpLimit)
-		}
-		if e != nil {
-			return messageToolResult(nil, failure(400, "Invalid message request")), nil
-		}
-		out, e := reader.reply(ctx, req, in)
-		return messageToolResult(out, e), nil
-	})
+	// A reader without a reply handler (the unbound stdio server) cannot name the replying session, so the server would reject every reply.
+	if reader.reply != nil {
+		s.AddTool(&mcp.Tool{Name: "message.reply", Description: "Reply to a peer message using its original id as replyId. This has side effects.", InputSchema: replyIn, OutputSchema: output(messageOut)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			var in wire.MessageReplyInput
+			var e error
+			if reader.bound {
+				var p wire.MessageReplyParams
+				p, e = wire.Decode[wire.MessageReplyParams](bytes.NewReader(req.Params.Arguments), httpLimit)
+				in = wire.MessageReplyInput{ReplyID: p.ReplyID, Text: p.Text, RequestID: p.RequestID}
+			} else {
+				in, e = wire.Decode[wire.MessageReplyInput](bytes.NewReader(req.Params.Arguments), httpLimit)
+			}
+			if e != nil {
+				return messageToolResult(nil, failure(400, "Invalid message request")), nil
+			}
+			out, e := reader.reply(ctx, req, in)
+			return messageToolResult(out, e), nil
+		})
+	}
 	s.AddTool(&mcp.Tool{Name: "message.get", Description: "Get a message and its replies", InputSchema: getIn, OutputSchema: output(recordOut), Annotations: annotations}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		in, e := wire.Decode[wire.MessageGetInput](bytes.NewReader(req.Params.Arguments), httpLimit)
 		if e != nil {
@@ -153,8 +156,6 @@ func ServeMCP(ctx context.Context, client *Client) error {
 		return client.Inspect(ctx, ref)
 	}, bound: true, send: func(ctx context.Context, _ *mcp.CallToolRequest, in wire.MessageSendInput) (wire.Message, error) {
 		return client.SendMessage(ctx, in)
-	}, reply: func(ctx context.Context, _ *mcp.CallToolRequest, in wire.MessageReplyInput) (wire.Message, error) {
-		return client.ReplyMessage(ctx, in)
 	}, get: func(ctx context.Context, _ *mcp.CallToolRequest, in wire.MessageGetInput) (wire.MessageRecord, error) {
 		return client.GetMessage(ctx, in)
 	}}, nil)

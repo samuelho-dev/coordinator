@@ -327,7 +327,7 @@ func RunNative(ctx context.Context, cfg Config, harness string, pid int, in io.R
 	respond := func(id string, value any, e error) {
 		m := wire.NativeMessage{ID: id}
 		if e != nil {
-			m.Error = &wire.NativeError{Code: "unavailable", Message: "Native operation unavailable"}
+			m.Error = nativeError(e)
 		} else {
 			m.Result, _ = json.Marshal(value)
 		}
@@ -402,7 +402,12 @@ func RunNative(ctx context.Context, cfg Config, harness string, pid int, in io.R
 				}
 				var caller *wire.MessageCaller
 				if m.Method == "message.send" || m.Method == "message.reply" || m.Method == "message.get" {
-					if !cfg.Messaging || m.Snapshot == nil || m.Snapshot.Harness != harness {
+					if !cfg.Messaging {
+						<-calls
+						respond(m.ID, nil, errors.New(`messaging disabled; set "messaging": true in the connector configuration and restart the session`))
+						continue
+					}
+					if m.Snapshot == nil || m.Snapshot.Harness != harness {
 						<-calls
 						respond(m.ID, nil, errors.New("messaging unavailable"))
 						continue
@@ -479,4 +484,15 @@ func RunNative(ctx context.Context, cfg Config, harness string, pid int, in io.R
 			}
 		}
 	}
+}
+
+// nativeError tells the host why an operation failed. Reasons are the fixed
+// error strings of this package and the Coordinator server.
+func nativeError(e error) *wire.NativeError {
+	reason := e.Error()
+	var h *HTTPError
+	if errors.As(e, &h) {
+		reason = fmt.Sprintf("%s (HTTP %d)", h.Message, h.Status)
+	}
+	return &wire.NativeError{Code: "unavailable", Message: "Native operation unavailable: " + reason}
 }

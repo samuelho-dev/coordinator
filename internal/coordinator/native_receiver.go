@@ -169,7 +169,7 @@ func RunReceiver(ctx context.Context, cfg Config, harness string, sessionID stri
 	respond := func(id string, value any, e error) {
 		m := wire.NativeMessage{ID: id}
 		if e != nil {
-			m.Error = &wire.NativeError{Code: "unavailable", Message: "Native operation unavailable"}
+			m.Error = nativeError(e)
 		} else {
 			m.Result, _ = json.Marshal(value)
 		}
