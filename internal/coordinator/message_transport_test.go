@@ -37,9 +37,13 @@ func TestMessageLoopback(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	sent, err := client.SendMessage(ctx, wire.MessageSendInput{To: wire.SessionRecipient(ref), Text: "hello"})
-	if err != nil {
-		t.Fatal(err)
+	if _, err = client.SendMessage(ctx, wire.MessageSendInput{To: wire.SessionRecipient(ref), Text: "unbound"}); err == nil {
+		t.Fatal("message from no session accepted")
+	}
+	caller := &wire.MessageCaller{ConnectorID: ann.ConnectorID, Incarnation: ann.Incarnation, Ref: ref}
+	sent, err := client.SendMessage(ctx, wire.MessageSendInput{To: wire.SessionRecipient(ref), Text: "hello", Caller: caller})
+	if err != nil || sent.Sender != ref.NativeSessionID {
+		t.Fatalf("send: %+v %v", sent, err)
 	}
 	record, err := client.GetMessage(ctx, wire.MessageGetInput{MessageID: sent.ID})
 	if err != nil || record.Message.ID != sent.ID {
@@ -51,7 +55,7 @@ func TestMessageLoopback(t *testing.T) {
 	if _, err = reg.Poll(p, wire.ConnectorPoll{ConnectorID: ann.ConnectorID, Incarnation: ann.Incarnation}); err != nil {
 		t.Fatal(err)
 	}
-	reply, err := client.ReplyMessage(ctx, wire.MessageReplyInput{ReplyID: sent.ID, Text: "reply", Caller: &wire.MessageCaller{ConnectorID: ann.ConnectorID, Incarnation: ann.Incarnation, Ref: ref}})
+	reply, err := client.ReplyMessage(ctx, wire.MessageReplyInput{ReplyID: sent.ID, Text: "reply", Caller: caller})
 	if err != nil || reply.InReplyTo != sent.ID {
 		t.Fatalf("reply: %+v %v", reply, err)
 	}

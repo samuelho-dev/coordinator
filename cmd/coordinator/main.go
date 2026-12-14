@@ -42,7 +42,7 @@ func main() {
 }
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" {
-		return output(map[string]any{"commands": []string{"init [--messaging]", "connect [--messaging]", "install [--messaging] [--codex-socket ABS]", "inspector", "connector", "native", "receiver --harness hermes --session-id ID --pid PID", "claude-channel", "codex-mcp", "mcp", "list", "inspect", "message send|reply|get (JSON stdin)", "hook", "claude-statusline", "stage-config", "health"}})
+		return output(map[string]any{"commands": []string{"init [--messaging]", "connect [--messaging]", "install [--messaging] [--codex-socket ABS]", "inspector", "connector", "native", "receiver --harness hermes --session-id ID --pid PID", "claude-channel", "codex-mcp", "mcp", "list", "inspect", "message get (JSON stdin)", "hook", "claude-statusline", "stage-config", "health"}})
 	}
 	mode := args[0]
 	args = args[1:]
@@ -189,29 +189,6 @@ func run(ctx context.Context, args []string) error {
 
 func message(ctx context.Context, client *coordinator.Client, action string, input io.Reader) error {
 	switch action {
-	case "send":
-		in, err := wire.Decode[wire.MessageSendInput](input, 65536)
-		if err != nil {
-			return err
-		}
-		result, err := client.SendMessage(ctx, in)
-		if err != nil {
-			return err
-		}
-		return output(result)
-	case "reply":
-		in, err := wire.Decode[wire.MessageReplyInput](input, 65536)
-		if err != nil {
-			return err
-		}
-		if in.Caller == nil {
-			return errors.New("reply requires a bound caller")
-		}
-		result, err := client.ReplyMessage(ctx, in)
-		if err != nil {
-			return err
-		}
-		return output(result)
 	case "get":
 		in, err := wire.Decode[wire.MessageGetInput](input, 65536)
 		if err != nil {

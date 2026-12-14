@@ -187,8 +187,7 @@ func TestMessageInputAndFailedCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ action, body string }{
-		{"send", `{"to":{"machineId":"x","harness":"pi","nativeSessionId":"y"},"text":"ok","unexpected":true}`},
-		{"send", `{"text":"ok"} trailing`},
+		{"send", `{"to":{"kind":"session","session":{"machineId":"x","harness":"pi","nativeSessionId":"y"}},"text":"ok"}`},
 		{"reply", `{"replyId":"id","text":"ok"}`},
 		{"get", `{"messageId":"id","extra":1}`},
 		{"get", `{"messageId":"id"}`},
@@ -197,9 +196,6 @@ func TestMessageInputAndFailedCalls(t *testing.T) {
 		if err := message(context.Background(), client, tc.action, strings.NewReader(tc.body)); err == nil {
 			t.Fatalf("accepted %s %s", tc.action, tc.body)
 		}
-	}
-	if err := run(context.Background(), []string{"message", "send", "message body"}); err == nil {
-		t.Fatal("accepted body in argv")
 	}
 }
 

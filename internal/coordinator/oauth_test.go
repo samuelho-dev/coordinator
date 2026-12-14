@@ -247,39 +247,17 @@ func TestOAuthMessagingAndNativeIsolation(t *testing.T) {
 	read := "coordinator:read"
 	both := read + " coordinator:message"
 	alice := oauthSession(t, e, token("alice", both))
-	args := map[string]any{"to": wire.SessionRecipient(e.ref), "text": "hello"}
-	for _, tc := range []struct{ sub, scope string }{{"alice", read}, {"readonly", both}} {
-		oauthStatus(t, oauthCall(t, oauthSession(t, e, token(tc.sub, tc.scope)), "message.send", args), 403)
-	}
-	sent := oauthCall(t, alice, "message.send", args)
-	b, _ := json.Marshal(sent.StructuredContent)
-	var message struct {
-		Result wire.Message `json:"result"`
-	}
-	if err := json.Unmarshal(b, &message); err != nil || sent.IsError || message.Result.ID == "" {
-		t.Fatalf("send: %s %v", b, err)
-	}
-	get := map[string]any{"messageId": message.Result.ID}
-	got := oauthCall(t, oauthSession(t, e, token("alice", read)), "message.get", get)
-	b, _ = json.Marshal(got.StructuredContent)
-	var record struct {
-		Result wire.MessageRecord `json:"result"`
-	}
-	if err := json.Unmarshal(b, &record); err != nil || got.IsError || record.Result.Message.ID != message.Result.ID {
-		t.Fatalf("get: %s %v", b, err)
-	}
-	for _, sub := range []string{"peer", "other"} {
-		out := oauthCall(t, oauthSession(t, e, token(sub, both)), "message.get", get)
-		if !out.IsError {
-			t.Fatalf("%s read another participant's message", sub)
+	caller := map[string]any{"connectorId": "connector", "incarnation": "first", "ref": e.ref}
+	// OAuth clients are not native sessions, so they cannot send, with or without a claimed caller.
+	for _, args := range []map[string]any{
+		{"to": wire.SessionRecipient(e.ref), "text": "hello"},
+		{"to": wire.SessionRecipient(e.ref), "text": "bad", "caller": caller},
+	} {
+		for _, tc := range []struct{ sub, scope string }{{"alice", read}, {"readonly", both}, {"alice", both}} {
+			oauthStatus(t, oauthCall(t, oauthSession(t, e, token(tc.sub, tc.scope)), "message.send", args), 403)
 		}
 	}
-	caller := map[string]any{"connectorId": "connector", "incarnation": "first", "ref": e.ref}
-	withCaller := map[string]any{"to": wire.SessionRecipient(e.ref), "text": "bad", "caller": caller}
-	if out := oauthCall(t, alice, "message.send", withCaller); !out.IsError {
-		t.Fatal("OAuth caller accepted")
-	}
-	if out := oauthCall(t, alice, "message.reply", map[string]any{"replyId": message.Result.ID, "text": "bad", "caller": caller}); !out.IsError {
+	if out := oauthCall(t, alice, "message.reply", map[string]any{"replyId": "message", "text": "bad", "caller": caller}); !out.IsError {
 		t.Fatal("OAuth reply accepted")
 	}
 	for _, path := range []string{"/connector/announce", "/connector/poll", "/healthz", "/readyz"} {

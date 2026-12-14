@@ -49,6 +49,8 @@ func messageErrorText(status int, message string) string {
 		return "Messaging permission required"
 	case status == 400 && (message == "Invalid message reply" || message == "Bound reply caller required"):
 		return "Bound reply caller required"
+	case status == 400 && message == "Bound sender required":
+		return "Bound sender required"
 	case status == 404 && (message == "Message not found" || message == "Message unavailable"):
 		return "Message unavailable"
 	default:
@@ -104,23 +106,25 @@ func makeMCP(reader mcpReader, options *mcp.ServerOptions) *mcp.Server {
 	getIn, _ := wire.Schema("MessageGetInput")
 	messageOut, _ := wire.Schema("Message")
 	recordOut, _ := wire.Schema("MessageRecord")
-	s.AddTool(&mcp.Tool{Name: "message.send", Description: "Send to the exact recipient ref supplied by the user or task launch. Never infer a recipient; if unavailable, stop. This has side effects.", InputSchema: sendIn, OutputSchema: output(messageOut)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		var in wire.MessageSendInput
-		var e error
-		if reader.bound {
-			var p wire.MessageSendParams
-			p, e = wire.Decode[wire.MessageSendParams](bytes.NewReader(req.Params.Arguments), httpLimit)
-			in = wire.MessageSendInput{To: p.To, Text: p.Text, RequestID: p.RequestID}
-		} else {
-			in, e = wire.Decode[wire.MessageSendInput](bytes.NewReader(req.Params.Arguments), httpLimit)
-		}
-		if e != nil {
-			return messageToolResult(nil, failure(400, "Invalid message request")), nil
-		}
-		out, e := reader.send(ctx, req, in)
-		return messageToolResult(out, e), nil
-	})
-	// A reader without a reply handler (the unbound stdio server) cannot name the replying session, so the server would reject every reply.
+	// A reader without send and reply handlers (the stdio server) cannot name its session, and the server rejects messages from no session.
+	if reader.send != nil {
+		s.AddTool(&mcp.Tool{Name: "message.send", Description: "Send to the exact recipient ref supplied by the user or task launch. Never infer a recipient; if unavailable, stop. This has side effects.", InputSchema: sendIn, OutputSchema: output(messageOut)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			var in wire.MessageSendInput
+			var e error
+			if reader.bound {
+				var p wire.MessageSendParams
+				p, e = wire.Decode[wire.MessageSendParams](bytes.NewReader(req.Params.Arguments), httpLimit)
+				in = wire.MessageSendInput{To: p.To, Text: p.Text, RequestID: p.RequestID}
+			} else {
+				in, e = wire.Decode[wire.MessageSendInput](bytes.NewReader(req.Params.Arguments), httpLimit)
+			}
+			if e != nil {
+				return messageToolResult(nil, failure(400, "Invalid message request")), nil
+			}
+			out, e := reader.send(ctx, req, in)
+			return messageToolResult(out, e), nil
+		})
+	}
 	if reader.reply != nil {
 		s.AddTool(&mcp.Tool{Name: "message.reply", Description: "Reply to a peer message using its original id as replyId. This has side effects.", InputSchema: replyIn, OutputSchema: output(messageOut)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			var in wire.MessageReplyInput
@@ -154,8 +158,6 @@ func ServeMCP(ctx context.Context, client *Client) error {
 		return client.List(ctx, in)
 	}, inspect: func(ctx context.Context, _ *mcp.CallToolRequest, ref wire.SessionRef) (wire.SessionInspection, error) {
 		return client.Inspect(ctx, ref)
-	}, bound: true, send: func(ctx context.Context, _ *mcp.CallToolRequest, in wire.MessageSendInput) (wire.Message, error) {
-		return client.SendMessage(ctx, in)
 	}, get: func(ctx context.Context, _ *mcp.CallToolRequest, in wire.MessageGetInput) (wire.MessageRecord, error) {
 		return client.GetMessage(ctx, in)
 	}}, nil)

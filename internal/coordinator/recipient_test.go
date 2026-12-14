@@ -33,7 +33,7 @@ func TestListMessagingRequiresLiveReceiverAndExactUnion(t *testing.T) {
 		t.Fatal("live receiver is not messageable")
 	}
 	ref := pub.Sessions[0].Ref
-	_, err := r.SendMessage(a, wire.MessageSendInput{To: wire.RecipientRef{Kind: "session", Session: &ref, SubscriptionID: "other"}, Text: "test"})
+	_, err := r.SendMessage(a, wire.MessageSendInput{To: wire.RecipientRef{Kind: "session", Session: &ref, SubscriptionID: "other"}, Text: "test", Caller: senderCaller(t, r, a)})
 	if err == nil {
 		t.Fatal("mixed union accepted")
 	}
@@ -146,8 +146,9 @@ func TestHostedReplyRestoresOriginalNativeRoute(t *testing.T) {
 }
 
 func TestJournalPostRenameFailureRetainsIdempotency(t *testing.T) {
-	r, native, _, _, _, sub := hostedMessageFixture(t)
-	in := wire.MessageSendInput{To: wire.RecipientRef{Kind: "subscription", SubscriptionID: sub.ID}, Text: "once", RequestID: "once"}
+	r, native, _, pub, recv, sub := hostedMessageFixture(t)
+	caller := &wire.MessageCaller{ConnectorID: recv.ConnectorID, Incarnation: recv.Incarnation, Ref: pub.Sessions[0].Ref}
+	in := wire.MessageSendInput{To: wire.RecipientRef{Kind: "subscription", SubscriptionID: sub.ID}, Text: "once", RequestID: "once", Caller: caller}
 	r.journalAfterRename = func() error { return errors.New("injected directory sync failure") }
 	if _, err := r.SendMessage(native, in); err == nil || err.Error() != "hosted message journal commit outcome uncertain" {
 		t.Fatalf("expected uncertain outcome: %v", err)
