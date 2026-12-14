@@ -50,10 +50,12 @@ jobs:
         # The Mac mini runner's PATH finds Nix's clang first. It has no macOS SDK, so
         # cgo links fail on -lresolv; Apple's clang is the one GitHub's macOS images used.
         include:
-          - {runner: [coordinator-runners], target: linux-x64, cc: gcc}
-          # darwin-x64 runs under Rosetta 2 on the Apple-silicon Mac mini.
-          - {runner: [self-hosted, macOS, ARM64, mac-mini], target: darwin-x64, cc: /usr/bin/clang}
-          - {runner: [self-hosted, macOS, ARM64, mac-mini], target: darwin-arm64, cc: /usr/bin/clang}
+          - {runner: [coordinator-runners], target: linux-x64, cc: gcc, cross: false}
+          # Like linux-arm64, darwin-x64 is cross-built and never executed: the Mac mini is Apple
+          # silicon, and Rosetta stops running Intel tools after macOS 27. The darwin-arm64 row
+          # runs the tests, vet and smoke on the same host.
+          - {runner: [self-hosted, macOS, ARM64, mac-mini], target: darwin-x64, cc: /usr/bin/clang, cross: true}
+          - {runner: [self-hosted, macOS, ARM64, mac-mini], target: darwin-arm64, cc: /usr/bin/clang, cross: false}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
@@ -83,13 +85,19 @@ jobs:
         env:
           COORDINATOR_BUILD_TARGETS: ${{ matrix.target }}
           COORDINATOR_IMAGE_SHA: ${{ github.sha }}
+      - name: Require a thin x86_64 Mach-O from the cross build
+        if: matrix.cross
+        run: test "$(/usr/bin/lipo -archs dist/bin/darwin-x64/coordinator)" = x86_64
       - run: go test -race ./...
+        if: ${{ !matrix.cross }}
         env:
           CGO_ENABLED: '1'
       - run: go vet ./...
+        if: ${{ !matrix.cross }}
         env:
           CGO_ENABLED: '1'
       - run: go run ./cmd/smoke
+        if: ${{ !matrix.cross }}
         env:
           COORDINATOR_BINARY: dist/bin/${{ matrix.target }}/coordinator
       - uses: samuelho-dev/git-flow/.github/actions/garage-artifact@b2514bc3477a7b4a7c09379931fe2790b8398833
