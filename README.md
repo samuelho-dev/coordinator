@@ -19,7 +19,7 @@ It does not collect transcripts or token/cost telemetry, run agent tasks, or pro
 - Address any session that `session.list` marks `messaging: true` by its exact `ref`.
 - Send, reply and track delivery correlation between native agents.
 
-MCP clients (`/mcp` or stdio) and the CLI expose the same operations, except that the stdio server and the CLI cannot reply (see [Messaging](#messaging)). Each harness also exposes them as its native command (see [Use](#use)).
+MCP clients (`/mcp` or stdio) and the CLI expose the same operations, except that only a native session can send or reply (see [Messaging](#messaging)). Each harness also exposes them as its native command (see [Use](#use)).
 
 ## Install
 
@@ -122,13 +122,10 @@ For remote MCP, use `https://inspector.example.net/mcp` with the [OAuth setup be
 Messaging is off by default. Add `--messaging` when running **each** of `init`, `connect` and `install`; host approval is still required.
 
 ```sh
-coordinator message send <<'JSON'
-{"to":{"kind":"session","session":{"machineId":"installation-uuid","harness":"pi","nativeSessionId":"session-id"}},"text":"Please review this change","requestId":"request-1"}
-JSON
 printf '%s\n' '{"messageId":"message-id"}' | coordinator message get
 ```
 
-Send to a session that `coordinator list` marks `messaging: true`, wrapping its `ref` as `{"kind":"session","session":<ref>}`. Native reply tools take the original message ID as `replyId`. The CLI and stdio `coordinator mcp` are unbound: they can send and get but not reply, and a reply to their message is stored for `message get`, not delivered.
+Send to a session that `coordinator list` marks `messaging: true`, wrapping its `ref` as `{"kind":"session","session":<ref>}`. Every message names the native session that sent it, so only a session's native tools send and reply; the server rejects a message from no session. The CLI and stdio `coordinator mcp` list, inspect and get only. Native reply tools take the original message ID as `replyId`.
 
 Replies are optional; delivery guidance says not to acknowledge acknowledgments.
 

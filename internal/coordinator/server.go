@@ -32,8 +32,8 @@ func Handler(reg *Registry) http.Handler {
 		if e != nil {
 			return wire.Message{}, e
 		}
-		if oauthCaller(req.Extra.TokenInfo) && in.Caller != nil {
-			return wire.Message{}, failure(403, "OAuth callers cannot bind native sessions")
+		if oauthCaller(req.Extra.TokenInfo) {
+			return wire.Message{}, failure(403, "OAuth callers cannot send messages")
 		}
 		return reg.SendMessage(p, in)
 	}, reply: func(ctx context.Context, req *mcp.CallToolRequest, in wire.MessageReplyInput) (wire.Message, error) {

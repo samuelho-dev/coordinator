@@ -31,6 +31,17 @@ func messageFixture(t *testing.T) (*Registry, wire.InspectorPrincipal, wire.Insp
 	}
 	return r, a, b, disabled, pub, recv
 }
+
+// senderCaller binds p's own live session, which every send must name.
+func senderCaller(t *testing.T, r *Registry, p wire.InspectorPrincipal) *wire.MessageCaller {
+	t.Helper()
+	ref := wire.SessionRef{MachineID: "sender-machine", Harness: "omp", NativeSessionID: "sender-session"}
+	ann := wire.ConnectorAnnounce{ConnectorID: "sender-connector", Incarnation: "first", MachineID: ref.MachineID, Sessions: []wire.SessionPresence{{Ref: ref, ObservedAt: 1}}, Receivers: []wire.SessionRef{ref}}
+	if _, e := r.Announce(p, ann); e != nil {
+		t.Fatal(e)
+	}
+	return &wire.MessageCaller{ConnectorID: ann.ConnectorID, Incarnation: ann.Incarnation, Ref: ref}
+}
 func TestMessageExternalReceiverAndReply(t *testing.T) {
 	r, a, b, disabled, pub, recv := messageFixture(t)
 	ref := pub.Sessions[0].Ref
@@ -48,13 +59,14 @@ func TestMessageExternalReceiverAndReply(t *testing.T) {
 	if _, e = r.SendMessage(disabled, wire.MessageSendInput{To: wire.SessionRecipient(ref), Text: "x"}); e == nil {
 		t.Fatal("disabled sender accepted")
 	}
-	input := wire.MessageSendInput{To: wire.SessionRecipient(ref), Text: "hello", RequestID: "request"}
+	if _, e = r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(ref), Text: "x"}); e == nil {
+		t.Fatal("message from no session accepted")
+	}
+	from := senderCaller(t, r, a)
+	input := wire.MessageSendInput{To: wire.SessionRecipient(ref), Text: "hello", RequestID: "request", Caller: from}
 	m, e := r.SendMessage(a, input)
 	if e != nil {
 		t.Fatal(e)
-	}
-	if m.Sender != "unbound" || m.From != nil {
-		t.Fatalf("unbound client exposed an agent or credential identity: %+v", m)
 	}
 	again, e := r.SendMessage(a, input)
 	if e != nil || again.ID != m.ID {
@@ -85,7 +97,7 @@ func TestMessageExternalReceiverAndReply(t *testing.T) {
 	}
 	caller := &wire.MessageCaller{ConnectorID: recv.ConnectorID, Incarnation: recv.Incarnation, Ref: ref}
 	reply, e := r.ReplyMessage(b, wire.MessageReplyInput{ReplyID: m.ID, Text: "answer", Caller: caller})
-	if e != nil || reply.To != nil || reply.InReplyTo != m.ID {
+	if e != nil || reply.To == nil || reply.To.Key() != wire.SessionRecipient(from.Ref).Key() || reply.InReplyTo != m.ID {
 		t.Fatalf("reply: %+v %v", reply, e)
 	}
 	record, e := r.GetMessage(a, wire.MessageGetInput{MessageID: m.ID})
@@ -156,21 +168,22 @@ func TestMessageCapacityAndExpiry(t *testing.T) {
 	if _, e := r.Announce(b, recv); e != nil {
 		t.Fatal(e)
 	}
+	from := senderCaller(t, r, a)
 	for i := range 32 {
-		if _, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(pub.Sessions[0].Ref), Text: fmt.Sprint(i)}); e != nil {
+		if _, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(pub.Sessions[0].Ref), Text: fmt.Sprint(i), Caller: from}); e != nil {
 			t.Fatal(e)
 		}
 	}
-	if _, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(pub.Sessions[0].Ref), Text: "overflow"}); e == nil {
+	if _, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(pub.Sessions[0].Ref), Text: "overflow", Caller: from}); e == nil {
 		t.Fatal("target capacity not enforced")
 	}
 	for _, m := range r.messages {
 		m.created = time.Now().Add(-11 * time.Minute)
 	}
-	if _, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(pub.Sessions[0].Ref), Text: strings.Repeat("x", 8193)}); e == nil {
+	if _, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(pub.Sessions[0].Ref), Text: strings.Repeat("x", 8193), Caller: from}); e == nil {
 		t.Fatal("oversized text accepted")
 	}
-	if _, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(pub.Sessions[0].Ref), Text: "after expiry"}); e != nil {
+	if _, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(pub.Sessions[0].Ref), Text: "after expiry", Caller: from}); e != nil {
 		t.Fatal(e)
 	}
 }
@@ -194,7 +207,7 @@ func TestMessageReceiverClaimsAndRecordLimit(t *testing.T) {
 	if _, e := r.Announce(b, forged); e == nil {
 		t.Fatal("competing receiver")
 	}
-	m, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(pub.Sessions[0].Ref), Text: "question"})
+	m, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(pub.Sessions[0].Ref), Text: "question", Caller: senderCaller(t, r, a)})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -228,7 +241,8 @@ func TestMessageGlobalAndReplyBounds(t *testing.T) {
 		t.Fatal(e)
 	}
 	ref := pub.Sessions[0].Ref
-	root, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(ref), Text: "root"})
+	from := senderCaller(t, r, a)
+	root, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(ref), Text: "root", Caller: from})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -255,11 +269,11 @@ func TestMessageGlobalAndReplyBounds(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err = r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(ref), Text: "x"}); err != nil {
+		if _, err = r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(ref), Text: "x", Caller: from}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, e = r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(ref), Text: "overflow"}); e == nil {
+	if _, e = r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(ref), Text: "overflow", Caller: from}); e == nil {
 		t.Fatal("global bound not enforced")
 	}
 }
@@ -271,8 +285,9 @@ func TestMessageReplyRequiresDispatch(t *testing.T) {
 	ref := pub.Sessions[0].Ref
 	caller := &wire.MessageCaller{ConnectorID: recv.ConnectorID, Incarnation: recv.Incarnation, Ref: ref}
 	poll := wire.ConnectorPoll{ConnectorID: recv.ConnectorID, Incarnation: recv.Incarnation}
+	from := senderCaller(t, r, a)
 	send := func() wire.Message {
-		m, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(ref), Text: "hello"})
+		m, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(ref), Text: "hello", Caller: from})
 		if e != nil {
 			t.Fatal(e)
 		}

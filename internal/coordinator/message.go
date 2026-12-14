@@ -259,14 +259,11 @@ func (r *Registry) admit(p wire.InspectorPrincipal, caller *wire.MessageCaller, 
 		return zero, err
 	}
 	now := time.Now()
-	m := wire.Message{ID: id, Sender: "unbound", To: to, Text: text, CreatedAt: float64(now.UnixMilli()), ExpiresAt: float64(now.Add(messageTTL).UnixMilli()), Status: "queued"}
+	m := wire.Message{ID: id, Sender: p.ID, To: to, Text: text, CreatedAt: float64(now.UnixMilli()), ExpiresAt: float64(now.Add(messageTTL).UnixMilli()), Status: "queued"}
 	if caller != nil {
 		ref := wire.SessionRecipient(caller.Ref)
 		m.From = &ref
 		m.Sender = caller.Ref.NativeSessionID
-	}
-	if caller == nil && p.TokenHash == "" {
-		m.Sender = p.ID
 	}
 	if parent != nil {
 		m.InReplyTo = parent.message.ID
@@ -326,6 +323,9 @@ func (r *Registry) SendMessage(p wire.InspectorPrincipal, in wire.MessageSendInp
 	}
 	if wire.Validate(in) != nil {
 		return wire.Message{}, failure(400, "Invalid message")
+	}
+	if in.Caller == nil {
+		return wire.Message{}, failure(400, "Bound sender required")
 	}
 	reverse, e := r.caller(p, in.Caller)
 	if e != nil {
