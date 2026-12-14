@@ -33,8 +33,10 @@ jobs:
       contents: read
       actions: read
       packages: read
+      id-token: write
     steps:
       - name: Require successful exact-source trusted producer CI
+        id: ci
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
@@ -47,18 +49,48 @@ jobs:
           gh api "repos/$REPOSITORY/actions/runs/$CI_RUN" > "$RUNNER_TEMP/ci.json"
           jq -e --arg repo "$REPOSITORY" --arg sha "$SHA" '.repository.full_name == $repo and .head_repository.full_name == $repo and .head_sha == $sha and .head_branch == "main" and .path == ".github/workflows/ci.yaml" and (.event == "push" or .event == "workflow_dispatch") and .status == "completed" and .conclusion == "success"' "$RUNNER_TEMP/ci.json"
           ATTEMPT="$(jq -er '.run_attempt | tostring' "$RUNNER_TEMP/ci.json")"
-          gh api --paginate "repos/$REPOSITORY/actions/runs/$CI_RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq '.jobs[] | {name,conclusion}' | jq -s -e 'all(.[]; .conclusion == "success") and any(.[]; .name == "supplementary") and any(.[]; .name == "chart") and any(.[]; .name == "npm-package") and any(.[]; .name == "publish") and ([.[] | select(.name | startswith("native ("))] | length == 4)'
+          echo "attempt=$ATTEMPT" >> "$GITHUB_OUTPUT"
+          mkdir -p producer/binaries
+          gh api --paginate "repos/$REPOSITORY/actions/runs/$CI_RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq '.jobs[] | {name,conclusion}' | jq -s -e 'all(.[]; .conclusion == "success") and any(.[]; .name == "supplementary") and any(.[]; .name == "chart") and any(.[]; .name == "npm-package") and any(.[]; .name == "publish") and ([.[] | select(.name | startswith("native ("))] | length == 3)'
           # Release only the current immutable main source, never an older green run or mutable PR association.
           test "$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$SHA"
-          mkdir -p producer
-          gh run download "$CI_RUN" --repo "$REPOSITORY" --name "image-$SHA" --dir producer
+      - name: Download exact-source image evidence
+        uses: samuelho-dev/git-flow/.github/actions/garage-artifact@b2514bc3477a7b4a7c09379931fe2790b8398833
+        with:
+          operation: download
+          name: image-${{ inputs.source_sha }}
+          path: producer
+          run-id: ${{ inputs.ci_run_id }}
+          run-attempt: ${{ steps.ci.outputs.attempt }}
+      - name: Download exact-source chart evidence
+        uses: samuelho-dev/git-flow/.github/actions/garage-artifact@b2514bc3477a7b4a7c09379931fe2790b8398833
+        with:
+          operation: download
+          name: chart-${{ inputs.source_sha }}
+          path: producer
+          run-id: ${{ inputs.ci_run_id }}
+          run-attempt: ${{ steps.ci.outputs.attempt }}
+      - name: Download exact-source binary archives
+        uses: samuelho-dev/git-flow/.github/actions/garage-artifact@b2514bc3477a7b4a7c09379931fe2790b8398833
+        with:
+          operation: download
+          pattern: "binary-archive-*-${{ inputs.source_sha }}-${{ steps.ci.outputs.attempt }}"
+          path: producer/binaries
+          merge-multiple: 'true'
+          run-id: ${{ inputs.ci_run_id }}
+          run-attempt: ${{ steps.ci.outputs.attempt }}
+      - name: Verify downloaded exact-source evidence
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ inputs.source_sha }}
+          CI_RUN: ${{ inputs.ci_run_id }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
           jq -e --arg repo "$REPOSITORY" --arg sha "$SHA" --arg run "$CI_RUN" --arg image "ghcr.io/${REPOSITORY,,}" '.repository == $repo and .sourceSha == $sha and .ciRunId == $run and .imageRepository == $image and (.imageDigest | test("^sha256:[0-9a-f]{64}$")) and .platform == "linux/amd64" and .protocol == "2026-07-28" and .product == "native-session-inspector" and .acceptance == "ephemeral-authenticated-read-only-inspection"' producer/image.json
-          gh run download "$CI_RUN" --repo "$REPOSITORY" --name "chart-$SHA" --dir producer
           jq -e --arg repo "$REPOSITORY" --arg sha "$SHA" --arg run "$CI_RUN" --arg version "$VERSION" '.repository == $repo and .sourceSha == $sha and .ciRunId == $run and .gate == "chart" and .chartVersion == $version and (.chartArchiveSha256 | test("^[0-9a-f]{64}$"))' producer/chart.json
           test "$(sha256sum "producer/coordinator-$VERSION.tgz" | cut -d' ' -f1)" = "$(jq -r .chartArchiveSha256 producer/chart.json)"
-          mkdir -p producer/binaries
           for target in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
-            gh run download "$CI_RUN" --repo "$REPOSITORY" --name "binary-archive-$target-$SHA-$ATTEMPT" --dir producer/binaries
             (cd producer/binaries && sha256sum -c "SHA256SUMS-$target")
           done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -109,8 +141,9 @@ jobs:
           OWNER="${REPOSITORY%%/*}"
           jq --slurpfile chartGate producer/chart.json --arg version "$VERSION" --arg chart "oci://ghcr.io/${OWNER,,}/charts/coordinator" --arg tarSha "$CHART_SHA" --arg identity "https://github.com/$REPOSITORY/.github/workflows/ci.yaml@refs/heads/main" '. + {releaseVersion:$version,chartVersion:$version,chartRepository:$chart,chartOciDigest:null,chartArchiveSha256:$tarSha,chartSourceGate:$chartGate[0],imageProducer:$identity,oidcIssuer:"https://token.actions.githubusercontent.com",publication:"prepared-private"}' producer/image.json > release/release-manifest.json
           printf 'Private preparation only. Existing image verified; chart archive SHA256 is not an OCI digest. No artifact visibility changed.\n' >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: samuelho-dev/git-flow/.github/actions/garage-artifact@b2514bc3477a7b4a7c09379931fe2790b8398833
         with:
+          operation: upload
           name: prepared-release-${{ inputs.source_sha }}
           path: release/
           if-no-files-found: error
@@ -124,8 +157,9 @@ jobs:
       packages: write
       id-token: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: samuelho-dev/git-flow/.github/actions/garage-artifact@b2514bc3477a7b4a7c09379931fe2790b8398833
         with:
+          operation: download
           name: prepared-release-${{ inputs.source_sha }}
           path: release
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1

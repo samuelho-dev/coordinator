@@ -1,0 +1,7 @@
+# Self-hosted runners this repo's jobs use: homelab scale sets (ai-dev-env github-actions-runners
+# chart) and the Mac mini registered to this repository.
+self-hosted-runner:
+  labels:
+    - coordinator-runners
+    - coordinator-dind-runners
+    - mac-mini
