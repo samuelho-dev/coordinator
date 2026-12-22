@@ -144,6 +144,9 @@ jobs:
       # A granular token with "Read and write (stage only)" on this package and no 2FA bypass:
       # it can stage versions, never publish them. export-env: false keeps it out of the job
       # environment; it becomes a masked step output that only the staging step binds.
+      # npm caps write tokens, stage-only included, at 90 days. An authentication failure in the
+      # staging step means this one expired or was revoked: create another granular token with the
+      # permissions above and store it at the op:// path below.
       - name: Load the npm stage-only token
         id: npm
         uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
