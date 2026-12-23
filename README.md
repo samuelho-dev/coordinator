@@ -162,3 +162,11 @@ go vet ./...
 ```
 
 Darwin builds require macOS/cgo. Native smoke: `pnpm smoke`; package smoke: `pnpm smoke:package path/to/package.tgz`.
+
+The source lives on [Tangled](https://tangled.org/samuelho.tngl.sh/coordinator). [GitHub](https://github.com/samuelho-dev/coordinator) has a copy, updated every 5 minutes, where the tests and releases run. Issues and pull requests are welcome on both.
+
+For maintainers:
+
+- Push branches to Tangled. When a branch has reached GitHub, open its pull request there, so that the tests run.
+- Merge on Tangled with a merge commit, never with GitHub's merge button. A merge on GitHub stops the copy of `main`, and after a squash the pull request on GitHub stays open.
+- After a release, bring its tag back: `git fetch https://github.com/samuelho-dev/coordinator.git --tags && git push --tags`.
