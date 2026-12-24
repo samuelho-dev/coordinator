@@ -326,6 +326,12 @@ type SessionListInput struct {
 	MachineID  string `json:"machineId,omitempty"`
 	Repository string `json:"repository,omitempty"`
 }
+
+// SessionDirectoryInput narrows the list an agent picks a recipient from.
+type SessionDirectoryInput struct {
+	MachineID  string `json:"machineId,omitempty"`
+	Repository string `json:"repository,omitempty"`
+}
 type SessionListOutput struct {
 	Machines   []ListMachine `json:"machines"`
 	Sessions   []ListSession `json:"sessions"`

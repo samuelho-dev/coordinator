@@ -3,6 +3,7 @@ package coordinator
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -311,4 +312,81 @@ func TestMessageReplyRequiresDispatch(t *testing.T) {
 	expired := send()
 	r.messages[expired.ID].created = time.Now().Add(-11 * time.Minute)
 	rejected(expired)
+}
+
+func TestMessageSameTextGoesToOneSession(t *testing.T) {
+	r, a, b, _, pub, recv := messageFixture(t)
+	if _, e := r.Announce(b, recv); e != nil {
+		t.Fatal(e)
+	}
+	ref, second := pub.Sessions[0].Ref, wire.SessionRef{MachineID: "machine", Harness: "omp", NativeSessionID: "second"}
+	if _, e := r.Announce(b, wire.ConnectorAnnounce{ConnectorID: "second", Incarnation: "first", MachineID: "machine", Sessions: []wire.SessionPresence{{Ref: second, ObservedAt: 1}}, Receivers: []wire.SessionRef{second}}); e != nil {
+		t.Fatal(e)
+	}
+	from := senderCaller(t, r, a)
+	send := func(to wire.SessionRef, text string) (wire.Message, error) {
+		return r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(to), Text: text, Caller: from})
+	}
+	m, e := send(ref, "to the owner of the pull request")
+	if e != nil {
+		t.Fatal(e)
+	}
+	var h *HTTPError
+	if _, e = send(second, "to the owner of the pull request"); !errors.As(e, &h) || h.Status != 409 || h.Message != sameTextError {
+		t.Fatalf("copy to a second session: %v", e)
+	}
+	if _, e = send(ref, "to the owner of the pull request"); e != nil {
+		t.Fatalf("resend to the same session: %v", e)
+	}
+	if _, e = send(second, "a different message"); e != nil {
+		t.Fatalf("second session is unreachable: %v", e)
+	}
+	// A message that was never delivered may be redirected.
+	for _, entry := range r.messages {
+		if entry.message.Text == m.Text {
+			entry.message.Status = "refused"
+		}
+	}
+	if _, e = send(second, "to the owner of the pull request"); e != nil {
+		t.Fatalf("redirect after refusal: %v", e)
+	}
+}
+func TestMessageReplyHoursLater(t *testing.T) {
+	r, a, b, _, pub, recv := messageFixture(t)
+	if _, e := r.Announce(b, recv); e != nil {
+		t.Fatal(e)
+	}
+	from := senderCaller(t, r, a)
+	m, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(pub.Sessions[0].Ref), Text: "question", Caller: from})
+	if e != nil {
+		t.Fatal(e)
+	}
+	r.messages[m.ID].message.Status = "accepted"
+	caller := &wire.MessageCaller{ConnectorID: recv.ConnectorID, Incarnation: recv.Incarnation, Ref: pub.Sessions[0].Ref}
+	r.messages[m.ID].created = time.Now().Add(-23 * time.Hour)
+	reply, e := r.ReplyMessage(b, wire.MessageReplyInput{ReplyID: m.ID, Text: "answer", Caller: caller})
+	if e != nil || reply.To.Key() != wire.SessionRecipient(from.Ref).Key() {
+		t.Fatalf("late reply: %+v %v", reply, e)
+	}
+	r.messages[m.ID].created = time.Now().Add(-25 * time.Hour)
+	if _, e = r.ReplyMessage(b, wire.MessageReplyInput{ReplyID: m.ID, Text: "too late", Caller: caller}); e == nil {
+		t.Fatal("expired message still answerable")
+	}
+}
+func TestMessageCapacityDropsOldestUndeliverable(t *testing.T) {
+	r, a, b, _, pub, recv := messageFixture(t)
+	if _, e := r.Announce(b, recv); e != nil {
+		t.Fatal(e)
+	}
+	from := senderCaller(t, r, a)
+	for i := range messageCapacity {
+		id := fmt.Sprint("old-", i)
+		r.messages[id] = &messageEntry{message: wire.Message{ID: id, Status: "accepted"}, owner: a.Owner, created: time.Now().Add(-time.Hour - time.Duration(i)*time.Second)}
+	}
+	if _, e := r.SendMessage(a, wire.MessageSendInput{To: wire.SessionRecipient(pub.Sessions[0].Ref), Text: "new", Caller: from}); e != nil {
+		t.Fatalf("old messages block new ones: %v", e)
+	}
+	if r.messages[fmt.Sprint("old-", messageCapacity-1)] != nil || r.messages["old-0"] == nil {
+		t.Fatal("dropped another message than the oldest")
+	}
 }

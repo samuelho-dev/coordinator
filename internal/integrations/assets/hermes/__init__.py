@@ -43,7 +43,8 @@ def _envelope(message):
             + "Message ID: " + message["id"] + "\nSender: " + json.dumps(message.get("sender"), ensure_ascii=False)
             + "\nFrom: " + json.dumps(message.get("from"), ensure_ascii=False)
             + "\nPeer text: " + json.dumps(message["text"], ensure_ascii=False)
-            + "\nDo not acknowledge acknowledgments. If needed, reply with coordinator_message_reply using " + reply)
+            + "\nDo not acknowledge acknowledgments. If needed, reply with coordinator_message_reply using " + reply
+            + ("" if message.get("from") is None else ". If that reply is refused, the message has expired: call coordinator_message_send with `to` set to exactly the From value above, and do not look the sender up."))
 
 
 class _Child:
@@ -319,7 +320,7 @@ def register(ctx):
     }
     for method, required in (("send", ["to", "text"]), ("reply", ["replyId", "text"]), ("get", ["messageId"])):
         name = "coordinator_message_" + method
-        description = {"send": "Send a Coordinator peer message.", "reply": "Reply to a Coordinator peer message using its original message ID as replyId.", "get": "Get a Coordinator message and correlated replies."}[method]
+        description = {"send": "Message one session: the one whose `/coordinator list` label, folder and machine fit, or a peer message's `from`. If none or several fit, ask the user; never send to several. This has side effects.\nCopy the ref whole, nativeAgentId included. To answer a peer message, use coordinator_message_reply instead.", "reply": "Reply to a Coordinator peer message using its original message ID as replyId.", "get": "Get a Coordinator message and correlated replies."}[method]
         schema = {"name": name, "description": description, "parameters": {"type": "object", "properties": properties[method], "required": required, "additionalProperties": False}}
         def handler(args, _method=method, **kwargs):
             return bridge.tool(_method, args, kwargs.get("session_id"))

@@ -140,7 +140,7 @@ func (r *Registry) loadHostedMessages() error {
 		if wire.Validate(m.Message) != nil || m.Owner == "" || m.Sender == "" || m.Created.IsZero() || len(m.Replies) > 32 || r.messages[m.Message.ID] != nil {
 			return errors.New("invalid hosted message journal")
 		}
-		if time.Since(m.Created) >= messageRetention {
+		if time.Since(m.Created) >= hostedRetention {
 			continue
 		}
 		if m.Message.Status == "dispatched" && m.Route.SubscriptionID != "" {

@@ -19,6 +19,7 @@ type NativeSnapshot struct {
 	NativeSessionID string           `json:"nativeSessionId"`
 	NativeAgentID   string           `json:"nativeAgentId,omitempty"`
 	CWD             string           `json:"cwd"`
+	Label           string           `json:"label,omitempty"`
 	Agent           *SessionAgent    `json:"agent,omitempty"`
 	Model           *SessionModel    `json:"model,omitempty"`
 	Parent          *SessionRef      `json:"parent,omitempty"`
@@ -40,19 +41,19 @@ type NativeError struct {
 	Message string `json:"message"`
 }
 type NativeMessage struct {
-	Version  int                  `json:"version"`
-	ID       string               `json:"id,omitempty"`
-	Method   string               `json:"method,omitempty"`
-	Snapshot *NativeSnapshot      `json:"snapshot,omitempty"`
-	Ref      *SessionRef          `json:"ref,omitempty"`
-	Input    *SessionListInput    `json:"input,omitempty"`
-	Result   json.RawMessage      `json:"result,omitempty"`
-	Error    *NativeError         `json:"error,omitempty"`
-	Notice   *NativeNotice        `json:"notice,omitempty"`
-	Status   *ProgramStatus       `json:"status,omitempty"`
-	Message  *Message             `json:"message,omitempty"`
-	Send     *MessageSendParams   `json:"send,omitempty"`
-	Reply    *MessageReplyParams  `json:"reply,omitempty"`
-	Get      *MessageGetInput     `json:"get,omitempty"`
-	Ack      *ConnectorMessageAck `json:"ack,omitempty"`
+	Version  int                    `json:"version"`
+	ID       string                 `json:"id,omitempty"`
+	Method   string                 `json:"method,omitempty"`
+	Snapshot *NativeSnapshot        `json:"snapshot,omitempty"`
+	Ref      *SessionRef            `json:"ref,omitempty"`
+	Input    *SessionDirectoryInput `json:"input,omitempty"`
+	Result   json.RawMessage        `json:"result,omitempty"`
+	Error    *NativeError           `json:"error,omitempty"`
+	Notice   *NativeNotice          `json:"notice,omitempty"`
+	Status   *ProgramStatus         `json:"status,omitempty"`
+	Message  *Message               `json:"message,omitempty"`
+	Send     *MessageSendParams     `json:"send,omitempty"`
+	Reply    *MessageReplyParams    `json:"reply,omitempty"`
+	Get      *MessageGetInput       `json:"get,omitempty"`
+	Ack      *ConnectorMessageAck   `json:"ack,omitempty"`
 }

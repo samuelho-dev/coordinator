@@ -22,7 +22,7 @@ description: Qualifies Coordinator changes and diagnoses its live fleet, coverin
 
 - Use an isolated HOME, config and state, an ephemeral inspector and a loopback model stub. Never send a paid provider turn or message a human's session.
 - Prove the whole loop: a native `/coordinator send` from one isolated session to another, the original message ID visible in the host model's input, an explicit native reply with `replyId`, then `coordinator message get` showing the reply with matching `inReplyTo`. A received or injected message alone is not acceptance.
-- A message still queued after 10 minutes expires. After 30 minutes the server deletes it, delivered or not, and a reply gets a 404. For a late answer, send a new message to the sender's exact `ref`.
+- A message still queued after 10 minutes expires. After 24 hours (30 minutes for hosted clients) the server deletes it, delivered or not, and a reply gets a 404. For a later answer, or after a restart or disconnect, send a new message to the sender's exact `ref`.
 - Pi and OMP: `/coordinator list` must not start a model turn. Find reply tools through the host's real tool surface; OMP can expose extension tools indirectly, and `--no-tools` hides them.
 - Hermes: use the existing gateway, never start another. Tools may be deferred behind `tool_call`. A running receiver is not presence: the session must show `messaging: true` in `coordinator list`.
 - Codex: bind to the already-running shared app-server through its canonical, user-owned 0600 socket. Never start or resume a human thread.

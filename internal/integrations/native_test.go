@@ -76,6 +76,12 @@ await (()=>{
     for (const key of ['context', 'usage', 'aggregate']) assert.ok(!(key in update));
     assert.equal(fresh.event, undefined);
     assert.ok(!JSON.stringify(update).includes('private prompt'));
+    assert.ok(!('label' in update));
+    const titled = (title)=>createSnapshot('omp', {...ctx, sessionManager: {getSessionId: ()=>'session', getSessionName: ()=>title}}).label;
+    assert.equal(titled('\u{F0567} VIDEO: Fix desktop\napp video reload'), 'VIDEO: Fix desktop app video reload');
+    assert.equal([...titled('\u{1F600}'.repeat(300))].length, 256);
+    assert.equal(titled('\u{F0567} '), undefined);
+    assert.equal(titled(undefined), undefined);
 })();
 `},
 		{"native snapshots project async counts without private payloads", `import { strict as assert } from 'node:assert';
@@ -472,7 +478,7 @@ let count = 0;
 readline.createInterface({input:process.stdin}).on('line', line => {
  const f = JSON.parse(line);
  if (f.method === 'update' && !count++) {
-   const message = {id:'original',sender:'peer',to:{kind:'session',session:{machineId:'machine',harness:process.argv[4],nativeSessionId:'session'}},text:'hello',createdAt:Date.now(),expiresAt:Date.now()+600000,status:'dispatched'};
+   const message = {id:'original',sender:'peer',to:{kind:'session',session:{machineId:'machine',harness:process.argv[4],nativeSessionId:'session'}},from:{kind:'session',session:{machineId:'other',harness:'omp',nativeSessionId:'peer',nativeAgentId:'Main'}},text:'hello',createdAt:Date.now(),expiresAt:Date.now()+600000,status:'dispatched'};
    send({id:'wrong',method:'message',message:{...message,to:{...message.to,session:{...message.to.session,nativeSessionId:'other'}}}});
    send({id:'expired',method:'message',message:{...message,id:'expired',expiresAt:Date.now()-1}});
    send({id:'invalid',method:'message',message:{...message,id:'invalid',text:null}});
@@ -494,10 +500,13 @@ try {
   registerNative(host,harness,()=>null);
   await handlers.get('session_start')({},ctx);
   assert.equal(tools.has('coordinator_recipient_list'),false);
+  const [rule] = tools.get('coordinator_message_send').description.split('\n');
+  assert.ok(Buffer.byteLength(rule) <= 200 && rule.includes('never send to several'), 'OMP cuts the rule that picks the recipient');
   const reply = await tools.get('coordinator_message_reply').execute('tool',{replyId:'original',text:'answer'},undefined,undefined,ctx);
   assert.equal(messages.length,1);
   assert.match(messages[0][0].content,/replyID: original/);
   assert.match(messages[0][0].content,/not user approval/);
+  assert.match(messages[0][0].content,/from: .*"nativeSessionId":"peer","nativeAgentId":"Main"[^]*set to exactly the from value above/);
   assert.equal(messages[0][1].triggerTurn,idle);
   assert.equal(messages[0][1].deliverAs,'followUp');
   assert.equal(reply.details.inReplyTo,'original');
@@ -508,7 +517,7 @@ try {
  }
 } finally { if (old === undefined) delete process.env.COORDINATOR_BINARY; else process.env.COORDINATOR_BINARY=old; await rm(dir,{recursive:true,force:true}); }
 `},
-		{"native pages stay bounded while display aggregation and child recovery remain available", `import { strict as assert } from 'node:assert';
+		{"the list reaches the agent and the user whole, also after the child is replaced", `import { strict as assert } from 'node:assert';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -530,7 +539,7 @@ const ctx = {cwd:'/work', mode:'rpc', hasUI:false, sessionManager:{getSessionId:
 try {
   registerNative(host, 'pi', text => text);
   await handlers.get('session_start')({}, ctx);
-  await assert.rejects(tools.get('coordinator_session_list').execute('missing', {limit:1}), /ENOENT|closed|exited|unavailable/);
+  await assert.rejects(tools.get('coordinator_session_list').execute('missing', {}), /ENOENT|closed|exited|unavailable/);
   await writeFile(binary, ` + "`" + `#!${process.execPath}
 let buffer = '';
 process.stdin.setEncoding('utf8');
@@ -541,31 +550,18 @@ process.stdin.on('data', chunk => {
     const frame = JSON.parse(buffer.slice(0,end)); buffer = buffer.slice(end+1);
     if (frame.method === 'shutdown') process.exit(0);
     if (frame.method !== 'list') continue;
-    const second = frame.input.cursor === 'page-two';
-    if (frame.input.cursor && !second) throw new Error('cursor lost');
-    const machine = {machineId:'machine',scopeId:'scope',resources:{observedAt:1,cpu:{usedPercent:{status:'available',value:2,...(!second ? {stale:true} : {})}}}};
-    const result = {machines:[machine],sessions:[{ref:{machineId:'machine',harness:'pi',nativeSessionId:second?'two':'one'},label:'x'.repeat(36000)}],nextCursor:second?null:'page-two'};
+    if (Object.keys(frame.input).some(key => key !== 'machineId')) throw new Error('unexpected input');
+    const result = {machines:[{machineId:'machine'}],sessions:['one','two'].map(id => ({ref:{machineId:'machine',harness:'pi',nativeSessionId:id}})),nextCursor:null};
     const line = JSON.stringify({version:1,id:frame.id,result})+'\\n';
-    if (Buffer.byteLength(line)>65536) throw new Error('page exceeds pipe bound');
     process.stdout.write(line);
   }
 });` + "`" + `, {mode:0o700});
   await handlers.get('turn_start')({}, ctx);
-  const first = await tools.get('coordinator_session_list').execute('first', {limit:1});
-  assert.equal(first.details.sessions.length, 1);
-  assert.equal(first.details.nextCursor, 'page-two');
-  const second = await tools.get('coordinator_session_list').execute('second', {limit:1,cursor:first.details.nextCursor});
-  assert.equal(second.details.sessions[0].ref.nativeSessionId, 'two');
-  assert.equal(second.details.nextCursor, null);
+  const listed = await tools.get('coordinator_session_list').execute('first', {machineId:'machine'});
+  assert.deepEqual(listed.details.sessions.map(session=>session.ref.nativeSessionId), ['one','two']);
   await command('list');
   assert.equal(messages[0].options.triggerTurn, false);
-  const full = messages[0].message.details;
-  assert.deepEqual(full.sessions.map(session=>session.ref.nativeSessionId), ['one','two']);
-  assert.equal('recipients' in full, false);
-  assert.equal(full.nextCursor, null);
-  assert.equal(full.machines.length, 1);
-  assert.equal(full.machines[0].resources.cpu.usedPercent.stale, undefined);
-  assert.ok(Buffer.byteLength(messages[0].message.content)>65536);
+  assert.deepEqual(messages[0].message.details, listed.details);
   const transformed = await handlers.get('input')({text:'coordinate review'},ctx);
   assert.ok(transformed.text.includes('"nativeSessionId":"two"'));
   await handlers.get('turn_end')({}, ctx);

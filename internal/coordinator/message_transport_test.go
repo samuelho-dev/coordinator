@@ -200,6 +200,7 @@ func TestMessageErrorTextWhitelist(t *testing.T) {
 		input, want string
 	}{
 		{409, "Target does not support messaging", "Target does not support messaging"},
+		{409, sameTextError, sameTextError},
 		{403, "Messaging not permitted", "Messaging permission required"},
 		{400, "Invalid message reply", "Bound reply caller required"},
 		{404, "Message not found", "Message unavailable"},
