@@ -1,9 +1,9 @@
-name: Stage npm beta
+name: Publish npm beta
 on:
-  # CI's dispatch-npm-release job starts this for its own green main run. npm trusted
-  # publishing accepts only GitHub-hosted runners, and tokens lose direct publish in January
-  # 2027, so the homelab runner stages the version with a stage-only token from 1Password. A
-  # maintainer approves it with 2FA on npmjs.com (Staged Packages) to publish it.
+  # CI's dispatch-npm-release job starts this for its own green main run, and a new beta
+  # version goes to npm without anyone approving it. Only trusted publishing allows that:
+  # npm's tokens lose direct publish in January 2027. It accepts only GitHub-hosted runners,
+  # so the publish job runs on one, and everything before it on the homelab runners.
   workflow_dispatch:
     inputs:
       source_sha:
@@ -72,18 +72,19 @@ jobs:
           fi
           echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
 
-  publish:
+  verify:
     needs: resolve
     if: github.ref == 'refs/heads/main' && needs.resolve.outputs.skip != 'true'
     runs-on: coordinator-runners
     timeout-minutes: 30
-    environment: npm-public
+    outputs:
+      archive_sha256: ${{ steps.accepted.outputs.archive_sha256 }}
     permissions:
       contents: read
       actions: read
       id-token: write # Short-lived Garage URLs for the CI run's npm evidence.
     steps:
-      - name: Require approved public exact-source producer
+      - name: Require the green CI run of this exact public source
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
@@ -110,14 +111,8 @@ jobs:
           ref: ${{ inputs.source_sha }}
           persist-credentials: false
           path: source
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '24'
-          registry-url: https://registry.npmjs.org
-          package-manager-cache: false
-      - name: Pin an npm CLI with staged publishing (11.15.0 or later)
-        run: npm install --global npm@11.21.0 --ignore-scripts --registry=https://registry.npmjs.org
       - name: Verify accepted archive, metadata, and registry preconditions
+        id: accepted
         env:
           REPOSITORY: ${{ github.repository }}
           SHA: ${{ inputs.source_sha }}
@@ -141,39 +136,61 @@ jobs:
           jq -e '.name == "@samuelho-dev/coordinator"' "$RUNNER_TEMP/registry-package.json"
           STATUS="$(curl --silent --show-error --output "$RUNNER_TEMP/registry-version.json" --write-out '%{http_code}' "https://registry.npmjs.org/@samuelho-dev%2fcoordinator/$VERSION")"
           test "$STATUS" = 404 || { echo "Refusing existing version or inconclusive registry lookup (HTTP $STATUS)." >&2; exit 1; }
-      # A granular token with "Read and write (stage only)" on this package and no 2FA bypass:
-      # it can stage versions, never publish them. export-env: false keeps it out of the job
-      # environment; it becomes a masked step output that only the staging step binds.
-      # npm caps write tokens, stage-only included, at 90 days. An authentication failure in the
-      # staging step means this one expired or was revoked: create another granular token with the
-      # permissions above and store it at the op:// path below.
-      - name: Load the npm stage-only token
-        id: npm
-        uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
+          echo "archive_sha256=$(jq -r .archiveSha256 npm-evidence/npm.json)" >> "$GITHUB_OUTPUT"
+      # The hosted publish job cannot reach Garage.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          export-env: false
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          NPM_TOKEN: op://Dev/npm-coordinator/stage-token
-      - name: Stage only the accepted tarball
-        working-directory: npm-evidence
+          name: npm-package
+          path: npm-evidence/package.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # npm's trusted publisher names this file and this environment, which only main may use.
+    environment: npm-public
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Pin an npm CLI with trusted publishing
+        run: npm install --global npm@11.21.0 --ignore-scripts --registry=https://registry.npmjs.org
+      - name: Publish only the accepted tarball
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           SHA: ${{ inputs.source_sha }}
-          VERSION: ${{ inputs.version }}
-          CI_RUN: ${{ inputs.ci_run_id }}
-          NODE_AUTH_TOKEN: ${{ steps.npm.outputs.NPM_TOKEN }}
+          ARCHIVE_SHA256: ${{ needs.verify.outputs.archive_sha256 }}
         run: |
           set -euo pipefail
           test "$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$SHA"
-          test "$(sha256sum package.tgz | cut -d' ' -f1)" = "$(jq -r .archiveSha256 npm.json)"
-          # This job can mint GitHub OIDC tokens (for Garage), and npm tries trusted publishing
-          # before tokens. Trusted publishing rejects self-hosted runners, so npm gets no OIDC.
-          npm_() { env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN npm "$@" --registry=https://registry.npmjs.org; }
-          staged() { npm_ stage list @samuelho-dev/coordinator --json | jq -e --arg version "$VERSION" '[.. | objects | select(.version? == $version)] | length > 0' >/dev/null; }
-          # A version can be staged once; a re-dispatched run finds it waiting for approval.
-          if staged; then echo "::notice::$VERSION is already staged; approve it on npmjs.com"; exit 0; fi
-          npm_ stage publish ./package.tgz --ignore-scripts --access public --tag beta
-          staged
-          printf 'Staged `@samuelho-dev/coordinator@%s` under `beta` from CI `%s`, source `%s`, SHA256 `%s`. Approve it with 2FA on npmjs.com (Staged Packages) to publish it.\n' "$VERSION" "$CI_RUN" "$SHA" "$(jq -r .archiveSha256 npm.json)" >> "$GITHUB_STEP_SUMMARY"
+          test "$(sha256sum package.tgz | cut -d' ' -f1)" = "$ARCHIVE_SHA256"
+          npm publish ./package.tgz --ignore-scripts --access public --tag beta --provenance --registry=https://registry.npmjs.org
+      - name: Verify published version and tarball integrity
+        env:
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ inputs.source_sha }}
+          CI_RUN: ${{ inputs.ci_run_id }}
+          ARCHIVE_SHA256: ${{ needs.verify.outputs.archive_sha256 }}
+        run: |
+          set -euo pipefail
+          INTEGRITY="sha512-$(openssl dgst -sha512 -binary package.tgz | openssl base64 -A)"
+          # npm can take minutes to show a new version.
+          for attempt in {1..120}; do
+            STATUS="$(curl --silent --show-error --output "$RUNNER_TEMP/published.json" --write-out '%{http_code}' "https://registry.npmjs.org/@samuelho-dev%2fcoordinator/$VERSION")"
+            if [ "$STATUS" = 200 ]; then break; fi
+            if [ "$STATUS" != 404 ] || [ "$attempt" = 120 ]; then echo "Registry verification failed (HTTP $STATUS)." >&2; exit 1; fi
+            sleep 10
+          done
+          jq -e --arg version "$VERSION" --arg integrity "$INTEGRITY" '.name == "@samuelho-dev/coordinator" and .version == $version and .dist.integrity == $integrity' "$RUNNER_TEMP/published.json"
+          printf 'Published `@samuelho-dev/coordinator@%s` under `beta` from CI `%s`, source `%s`, SHA256 `%s`.\n' "$VERSION" "$CI_RUN" "$SHA" "$ARCHIVE_SHA256" >> "$GITHUB_STEP_SUMMARY"
