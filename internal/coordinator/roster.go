@@ -35,6 +35,7 @@ func claudeRoster(ctx context.Context, cfg Config, sampler *observe.Sampler, pre
 	var rows []struct {
 		SessionID  string `json:"sessionId"`
 		ID         string `json:"id"`
+		Name       string `json:"name"`
 		PID        int    `json:"pid"`
 		CWD        string `json:"cwd"`
 		Kind       string `json:"kind"`
@@ -76,6 +77,10 @@ func claudeRoster(ctx context.Context, cfg Config, sampler *observe.Sampler, pre
 			}
 		}
 		p := wire.SessionPresence{Ref: ref, ObservedAt: float64(time.Now().UnixMilli()), Machine: &wire.SessionMachine{Resources: &resources}, Processes: []wire.ProcessIdentity{{PID: row.PID, StartIdentity: identity.StartIdentity, Ownership: "owned"}}, Activity: &wire.SessionActivity{State: "unknown"}}
+		p.Label = row.Name
+		if label := []rune(row.Name); len(label) > 256 {
+			p.Label = string(label[:256])
+		}
 		if row.Kind != "" {
 			p.Agent = &wire.SessionAgent{Kind: row.Kind}
 		}

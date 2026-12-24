@@ -10,16 +10,16 @@ It does not collect transcripts or token/cost telemetry, run agent tasks, or pro
 
 **Inspection** — `session.list` and `session.inspect`:
 
-- Discover sessions across machines, filter by machine or Git repository.
+- Discover sessions across machines by title, filter by machine or Git repository.
 - Read model, activity, workspace, Git, terminal, process and program-status metadata.
 - Read CPU/memory counters from the agent's own machine/container, with explicit availability and provenance.
 
 **Messaging** — `message.send`, `message.reply` and `message.get`:
 
 - Address any session that `session.list` marks `messaging: true` by its exact `ref`.
-- Send, reply and track delivery correlation between native agents.
+- Send to one session, reply and track delivery correlation between native agents.
 
-MCP clients (`/mcp` or stdio) and the CLI expose the same operations, except that only a native session can send or reply (see [Messaging](#messaging)). Each harness also exposes them as its native command (see [Use](#use)).
+MCP clients (`/mcp` or stdio) and the CLI expose the same operations, except that only a native session can send or reply (see [Messaging](#messaging)), and agents get a shorter list (see [Use](#use)). Each harness also exposes them as its native command (see [Use](#use)).
 
 ## Install
 
@@ -96,6 +96,10 @@ printf '%s\n' '{"ref":{"machineId":"installation-uuid","harness":"omp","nativeSe
 
 Copy complete refs from discovery, including `nativeAgentId`.
 
+`label` is the session's title in Pi, OMP and Codex, and its name in Claude Code. Hosts may derive titles from prompts, and the inspector shows them to every client of the same owner.
+
+`coordinator list` and the inspector's `/mcp` return every session with its CPU and memory readings; `/mcp` returns them in pages. Agents get a shorter list from the stdio MCP server, the Pi tool, `/coordinator list` in Pi and OMP, and the `coordinate` keyword: live sessions without subagents or metrics, most recently active first, in one answer. Use `inspect` for the rest.
+
 Every harness exposes the same endpoints (`list`, `inspect`, `send`, `reply`, `get`) through its native command, taking the endpoint's JSON input as the argument and printing JSON:
 
 | Host | Command |
@@ -127,7 +131,9 @@ printf '%s\n' '{"messageId":"message-id"}' | coordinator message get
 
 Send to a session that `coordinator list` marks `messaging: true`, wrapping its `ref` as `{"kind":"session","session":<ref>}`. Every message names the native session that sent it, so only a session's native tools send and reply; the server rejects a message from no session. The CLI and stdio `coordinator mcp` list, inspect and get only. Native reply tools take the original message ID as `replyId`.
 
-Replies are optional; delivery guidance says not to acknowledge acknowledgments.
+Replies are optional; delivery guidance says not to acknowledge acknowledgments. A message can be answered for 24 hours, or 30 minutes if a hosted client is involved, unless the inspector or either session restarts or disconnects. After that, send a new message to the `from` ref it carried.
+
+A message goes to one session. Within 10 minutes, the server refuses the same text from the same session to a second one.
 
 - **Claude Code:** receiving needs the printed development-channel activation and trust; this is not Claude.ai push support.
 - **Codex:** receiving/bound replies need `--codex-socket /canonical/private/server.sock` at installation and an already-running shared app-server with the exact thread loaded. The socket must be user-owned, mode 0600, in a private directory. Installation does not start/resume a server or thread.

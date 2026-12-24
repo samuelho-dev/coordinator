@@ -134,7 +134,7 @@ func (o *nativeObserver) presenceLocked() (wire.SessionPresence, error) {
 		return wire.SessionPresence{}, errors.New("native snapshot unavailable")
 	}
 	s := o.current
-	p := wire.SessionPresence{Ref: wire.SessionRef{MachineID: o.machineID, Harness: o.harness, NativeSessionID: s.NativeSessionID, NativeAgentID: s.NativeAgentID}, ObservedAt: clockMS(), LastActivityAt: o.lastActivity, Workspace: &wire.SessionWorkspace{CWD: s.CWD}, Agent: s.Agent, Model: s.Model, Parent: s.Parent, HarnessVersion: s.HarnessVersion}
+	p := wire.SessionPresence{Ref: wire.SessionRef{MachineID: o.machineID, Harness: o.harness, NativeSessionID: s.NativeSessionID, NativeAgentID: s.NativeAgentID}, ObservedAt: clockMS(), LastActivityAt: o.lastActivity, Workspace: &wire.SessionWorkspace{CWD: s.CWD}, Label: s.Label, Agent: s.Agent, Model: s.Model, Parent: s.Parent, HarnessVersion: s.HarnessVersion}
 	if o.process != nil {
 		p.Processes = []wire.ProcessIdentity{*o.process}
 	}

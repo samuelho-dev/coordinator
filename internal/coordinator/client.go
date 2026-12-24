@@ -256,6 +256,42 @@ func (c *Client) AckMessage(ctx context.Context, in wire.ConnectorMessageAck) (w
 	e := c.post(ctx, "/connector/message-ack", in, &out)
 	return out, e
 }
+
+// Directory is the list an agent picks a recipient from: every live top-level session in one answer, most recently active first.
+// Subagents answer to their parent session and metrics belong to session.inspect, so both are left out.
+func (c *Client) Directory(ctx context.Context, in wire.SessionDirectoryInput) (wire.SessionListOutput, error) {
+	all, e := c.ListAll(ctx, wire.SessionListInput{Limit: 100, MachineID: in.MachineID, Repository: in.Repository})
+	if e != nil {
+		return all, e
+	}
+	out := wire.SessionListOutput{Machines: []wire.ListMachine{}, Sessions: []wire.ListSession{}}
+	machines := map[string]bool{}
+	for _, m := range all.Machines {
+		if !machines[m.MachineID] {
+			machines[m.MachineID] = true
+			out.Machines = append(out.Machines, wire.ListMachine{MachineID: m.MachineID, Name: m.Name, OS: m.OS})
+		}
+	}
+	for _, s := range all.Sessions {
+		if (s.Agent != nil && s.Agent.Kind == "sub") || (s.Connection != nil && s.Connection.State != "live") {
+			continue
+		}
+		s.MachineScopeID, s.Connection, s.Processes, s.Resources = nil, nil, nil, nil
+		out.Sessions = append(out.Sessions, s)
+	}
+	active := func(s wire.ListSession) float64 {
+		if s.LastActivityAt == nil {
+			return 0
+		}
+		return *s.LastActivityAt
+	}
+	sort.SliceStable(out.Sessions, func(i, j int) bool { return active(out.Sessions[i]) > active(out.Sessions[j]) })
+	// The native pipe carries one 64 KiB frame; a cut list would hide sessions, so refuse instead.
+	if size(out) > wire.InspectionLimit {
+		return wire.SessionListOutput{}, failure(413, "Too many sessions; filter by machineId or repository")
+	}
+	return out, nil
+}
 func (c *Client) ListAll(ctx context.Context, in wire.SessionListInput) (wire.SessionListOutput, error) {
 	out := wire.SessionListOutput{Machines: []wire.ListMachine{}, Sessions: []wire.ListSession{}}
 	in.Cursor = ""

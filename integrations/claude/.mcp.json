@@ -3,7 +3,7 @@
     "coordinator": {
       "args": [
         "-c",
-        "cd /tmp && exec npx -y @samuelho-dev/coordinator@0.3.0-beta.21 mcp"
+        "cd /tmp && exec npx -y @samuelho-dev/coordinator@0.3.0-beta.22 mcp"
       ],
       "command": "sh"
     }

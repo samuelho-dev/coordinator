@@ -8,7 +8,14 @@ import (
 )
 
 const messageTTL = 10 * time.Minute
-const messageRetention = 30 * time.Minute
+
+// Agents often read a message hours after it arrives, and a reply is the one send that cannot pick a wrong session.
+const messageRetention = 24 * time.Hour
+
+// Hosted messages are saved in one 64 KiB journal, so they go sooner.
+const hostedRetention = 30 * time.Minute
+const messageCapacity = 1024
+const sameTextError = "Same text already sent to another session; message only the one it is for"
 
 type messageRoute struct {
 	key                                                                string
@@ -144,20 +151,34 @@ func (r *Registry) pruneMessages(now time.Time) {
 	r.invalidateMessages()
 	dirty := false
 	for id, m := range r.messages {
-		if now.Sub(m.created) >= messageRetention {
-			dirty = dirty || m.route.subscriptionID != "" || m.reverse.subscriptionID != ""
+		hosted := m.route.subscriptionID != "" || m.reverse.subscriptionID != ""
+		if age := now.Sub(m.created); age >= messageRetention || (hosted && age >= hostedRetention) {
+			dirty = dirty || hosted
 			delete(r.messages, id)
 			continue
 		}
 		if now.Sub(m.created) >= messageTTL {
 			if m.message.Status == "queued" {
-				dirty = dirty || m.route.subscriptionID != "" || m.reverse.subscriptionID != ""
+				dirty = dirty || hosted
 				m.message.Status = "expired"
 			}
 			if m.message.Status == "dispatched" {
-				dirty = dirty || m.route.subscriptionID != "" || m.reverse.subscriptionID != ""
+				dirty = dirty || hosted
 				m.message.Status = "unknown"
 			}
+		}
+	}
+	// A busy day must not block new messages: make room by dropping the oldest one that can no longer be delivered.
+	if len(r.messages) >= messageCapacity {
+		oldest := ""
+		for id, m := range r.messages {
+			if now.Sub(m.created) >= messageTTL && (oldest == "" || m.created.Before(r.messages[oldest].created)) {
+				oldest = id
+			}
+		}
+		if m := r.messages[oldest]; m != nil {
+			dirty = dirty || m.route.subscriptionID != "" || m.reverse.subscriptionID != ""
+			delete(r.messages, oldest)
 		}
 	}
 	for k, req := range r.messageRequests {
@@ -237,7 +258,7 @@ func (r *Registry) admit(p wire.InspectorPrincipal, caller *wire.MessageCaller, 
 			return r.messages[req.id].message, nil
 		}
 	}
-	if len(r.messages) >= 1024 {
+	if len(r.messages) >= messageCapacity {
 		return zero, failure(429, "Message capacity reached")
 	}
 	if route.receiver != nil || route.subscriptionID != "" {
@@ -337,6 +358,13 @@ func (r *Registry) SendMessage(p wire.InspectorPrincipal, in wire.MessageSendInp
 	route := r.routeRecipient(p, in.To)
 	if route.receiver == nil && route.subscriptionID == "" {
 		return wire.Message{}, failure(409, "Target does not support messaging")
+	}
+	// One text to several sessions wakes every one of them, usually because the sender could not tell which was the right one.
+	for _, m := range r.messages {
+		s := m.message
+		if m.reverse.key == reverse.key && m.route.key != route.key && s.InReplyTo == "" && s.Text == in.Text && time.Since(m.created) < messageTTL && (s.Status == "queued" || s.Status == "dispatched" || s.Status == "accepted") {
+			return wire.Message{}, failure(409, sameTextError)
+		}
 	}
 	return r.admit(p, in.Caller, "send", in.RequestID, in, in.Text, &in.To, route, reverse, nil)
 }

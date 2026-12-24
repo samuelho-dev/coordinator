@@ -1,5 +1,5 @@
 ---
-description: Send a peer message to an exact recipient; this has side effects
+description: Send a message to one session; this has side effects
 argument-hint: '{"to": {"kind": "session", "session": <ref from list>}, "text": "..."}'
 allowed-tools: mcp__plugin_coordinator_coordinator__message_send
 ---

@@ -11,13 +11,18 @@ import (
 )
 
 type mcpReader struct {
-	list    func(context.Context, *mcp.CallToolRequest, wire.SessionListInput) (wire.SessionListOutput, error)
-	inspect func(context.Context, *mcp.CallToolRequest, wire.SessionRef) (wire.SessionInspection, error)
-	send    func(context.Context, *mcp.CallToolRequest, wire.MessageSendInput) (wire.Message, error)
-	reply   func(context.Context, *mcp.CallToolRequest, wire.MessageReplyInput) (wire.Message, error)
-	get     func(context.Context, *mcp.CallToolRequest, wire.MessageGetInput) (wire.MessageRecord, error)
-	bound   bool
+	list func(context.Context, *mcp.CallToolRequest, wire.SessionListInput) (wire.SessionListOutput, error)
+	// directory replaces list on the stdio servers, whose reader is always an agent.
+	directory func(context.Context, wire.SessionDirectoryInput) (wire.SessionListOutput, error)
+	inspect   func(context.Context, *mcp.CallToolRequest, wire.SessionRef) (wire.SessionInspection, error)
+	send      func(context.Context, *mcp.CallToolRequest, wire.MessageSendInput) (wire.Message, error)
+	reply     func(context.Context, *mcp.CallToolRequest, wire.MessageReplyInput) (wire.Message, error)
+	get       func(context.Context, *mcp.CallToolRequest, wire.MessageGetInput) (wire.MessageRecord, error)
+	bound     bool
 }
+
+const directoryDescription = "List the live sessions, most recently active first. `label` is the session's title: what it is working on. Only entries with messaging: true can receive messages.\nSubagents are left out; message their main session."
+const sendDescription = "Message one session: the one whose session.list label, folder and machine fit, or a peer message's `from`. If none or several fit, ask the user; never send to several. This has side effects.\nCopy the ref whole, nativeAgentId included. To answer a peer message, use message.reply instead."
 
 func toolResult(v any, err error) *mcp.CallToolResult {
 	var content any
@@ -43,6 +48,8 @@ func messageErrorText(status int, message string) string {
 	switch {
 	case status == 409 && message == "Target does not support messaging":
 		return "Target does not support messaging"
+	case status == 409 && message == sameTextError:
+		return sameTextError
 	case status == 409 && (message == "Message destination unavailable" || message == "Message destination unavailable or does not support messaging"):
 		return "Message destination unavailable or does not support messaging"
 	case status == 403 && (message == "Messaging not permitted" || message == "Messaging permission required"):
@@ -75,20 +82,32 @@ func makeMCP(reader mcpReader, options *mcp.ServerOptions) *mcp.Server {
 	no := false
 	annotations := &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: &no, IdempotentHint: true, OpenWorldHint: &no}
 	listIn, _ := wire.Schema("SessionListInput")
+	directoryIn, _ := wire.Schema("SessionDirectoryInput")
 	inspectIn, _ := wire.Schema("SessionInspectInput")
 	listOut, _ := wire.Schema("SessionListOutput")
 	inspectOut, _ := wire.Schema("SessionInspection")
 	output := func(inner *jsonschema.Schema) *jsonschema.Schema {
 		return &jsonschema.Schema{Type: "object", Properties: map[string]*jsonschema.Schema{"result": inner}, Required: []string{"result"}}
 	}
-	s.AddTool(&mcp.Tool{Name: "session.list", Description: "List visible native sessions", InputSchema: listIn, OutputSchema: output(listOut), Annotations: annotations}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		in, e := wire.Decode[wire.SessionListInput](bytes.NewReader(req.Params.Arguments), httpLimit)
-		if e != nil {
-			return toolResult(nil, failure(400, "Invalid inspection request or response")), nil
-		}
-		out, e := reader.list(ctx, req, in)
-		return toolResult(out, e), nil
-	})
+	if reader.directory != nil {
+		s.AddTool(&mcp.Tool{Name: "session.list", Description: directoryDescription, InputSchema: directoryIn, OutputSchema: output(listOut), Annotations: annotations}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			in, e := wire.Decode[wire.SessionDirectoryInput](bytes.NewReader(req.Params.Arguments), httpLimit)
+			if e != nil {
+				return toolResult(nil, failure(400, "Invalid inspection request or response")), nil
+			}
+			out, e := reader.directory(ctx, in)
+			return toolResult(out, e), nil
+		})
+	} else {
+		s.AddTool(&mcp.Tool{Name: "session.list", Description: "List visible native sessions", InputSchema: listIn, OutputSchema: output(listOut), Annotations: annotations}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			in, e := wire.Decode[wire.SessionListInput](bytes.NewReader(req.Params.Arguments), httpLimit)
+			if e != nil {
+				return toolResult(nil, failure(400, "Invalid inspection request or response")), nil
+			}
+			out, e := reader.list(ctx, req, in)
+			return toolResult(out, e), nil
+		})
+	}
 	s.AddTool(&mcp.Tool{Name: "session.inspect", Description: "Inspect a native session", InputSchema: inspectIn, OutputSchema: output(inspectOut), Annotations: annotations}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		in, e := wire.Decode[wire.SessionInspectInput](bytes.NewReader(req.Params.Arguments), httpLimit)
 		if e != nil {
@@ -108,7 +127,7 @@ func makeMCP(reader mcpReader, options *mcp.ServerOptions) *mcp.Server {
 	recordOut, _ := wire.Schema("MessageRecord")
 	// A reader without send and reply handlers (the stdio server) cannot name its session, and the server rejects messages from no session.
 	if reader.send != nil {
-		s.AddTool(&mcp.Tool{Name: "message.send", Description: "Send to the exact recipient ref supplied by the user or task launch. Never infer a recipient; if unavailable, stop. This has side effects.", InputSchema: sendIn, OutputSchema: output(messageOut)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		s.AddTool(&mcp.Tool{Name: "message.send", Description: sendDescription, InputSchema: sendIn, OutputSchema: output(messageOut)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			var in wire.MessageSendInput
 			var e error
 			if reader.bound {
@@ -154,9 +173,7 @@ func makeMCP(reader mcpReader, options *mcp.ServerOptions) *mcp.Server {
 	return s
 }
 func ServeMCP(ctx context.Context, client *Client) error {
-	s := makeMCP(mcpReader{list: func(ctx context.Context, _ *mcp.CallToolRequest, in wire.SessionListInput) (wire.SessionListOutput, error) {
-		return client.List(ctx, in)
-	}, inspect: func(ctx context.Context, _ *mcp.CallToolRequest, ref wire.SessionRef) (wire.SessionInspection, error) {
+	s := makeMCP(mcpReader{directory: client.Directory, inspect: func(ctx context.Context, _ *mcp.CallToolRequest, ref wire.SessionRef) (wire.SessionInspection, error) {
 		return client.Inspect(ctx, ref)
 	}, get: func(ctx context.Context, _ *mcp.CallToolRequest, in wire.MessageGetInput) (wire.MessageRecord, error) {
 		return client.GetMessage(ctx, in)

@@ -404,9 +404,7 @@ func ServeCodexMCP(ctx context.Context, cfg Config) error {
 		cancel()
 	}()
 	reader := mcpReader{bound: true,
-		list: func(ctx context.Context, _ *mcp.CallToolRequest, in wire.SessionListInput) (wire.SessionListOutput, error) {
-			return client.List(ctx, in)
-		},
+		directory: client.Directory,
 		inspect: func(ctx context.Context, _ *mcp.CallToolRequest, ref wire.SessionRef) (wire.SessionInspection, error) {
 			return client.Inspect(ctx, ref)
 		},

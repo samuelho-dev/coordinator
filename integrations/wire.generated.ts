@@ -32,8 +32,8 @@ export interface WireTypes {
   MessageSendParams: MessageSendParams;
   NativeSnapshot: NativeSnapshot;
   RecipientRef: RecipientRef;
+  SessionDirectoryInput: SessionDirectoryInput;
   SessionInspectInput: SessionInspectInput;
-  SessionListInput: SessionListInput;
   SessionRef: SessionRef;
 }
 export interface Message {
@@ -204,6 +204,7 @@ export interface NativeSnapshot {
   nativeSessionId: string;
   nativeAgentId?: string;
   cwd: string;
+  label?: string;
   agent?: {
     kind?: string;
     name?: string;
@@ -236,6 +237,10 @@ export interface NativeSnapshot {
     pending: number;
   };
 }
+export interface SessionDirectoryInput {
+  machineId?: string;
+  repository?: string;
+}
 export interface SessionInspectInput {
   ref: {
     machineId: string;
@@ -244,12 +249,6 @@ export interface SessionInspectInput {
     nativeAgentId?: string;
   };
 }
-export interface SessionListInput {
-  cursor?: string;
-  limit: number;
-  machineId?: string;
-  repository?: string;
-}
 export interface SessionRef {
   machineId: string;
   harness: "pi" | "omp" | "hermes" | "codex" | "claude";
@@ -257,7 +256,7 @@ export interface SessionRef {
   nativeAgentId?: string;
 }
 
-export const SessionListInputSchema = {"type":"object","properties":{"cursor":{"type":"string","minLength":1,"maxLength":256},"limit":{"type":"integer","minimum":1,"maximum":100},"machineId":{"type":"string","minLength":1,"maxLength":256},"repository":{"type":"string","minLength":1,"maxLength":4096}},"required":["limit"],"additionalProperties":false} as const;
+export const SessionDirectoryInputSchema = {"type":"object","properties":{"machineId":{"type":"string","minLength":1,"maxLength":256},"repository":{"type":"string","minLength":1,"maxLength":4096}},"additionalProperties":false} as const;
 
 export const SessionInspectInputSchema = {"type":"object","properties":{"ref":{"type":"object","properties":{"machineId":{"type":"string","minLength":1,"maxLength":256},"harness":{"type":"string","enum":["pi","omp","hermes","codex","claude"],"minLength":1,"maxLength":256},"nativeSessionId":{"type":"string","minLength":1,"maxLength":256},"nativeAgentId":{"type":"string","minLength":1,"maxLength":256}},"required":["machineId","harness","nativeSessionId"],"additionalProperties":false}},"required":["ref"],"additionalProperties":false} as const;
 

@@ -79,6 +79,9 @@
     "RecipientRef": {
       "$ref": "#/definitions/RecipientRef"
     },
+    "SessionDirectoryInput": {
+      "$ref": "#/definitions/SessionDirectoryInput"
+    },
     "SessionInspectInput": {
       "$ref": "#/definitions/SessionInspectInput"
     },
@@ -3858,6 +3861,11 @@
               "minLength": 1,
               "maxLength": 4096
             },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
             "agent": {
               "type": "object",
               "properties": {
@@ -4052,16 +4060,6 @@
         "input": {
           "type": "object",
           "properties": {
-            "cursor": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 256
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100
-            },
             "machineId": {
               "type": "string",
               "minLength": 1,
@@ -4073,9 +4071,6 @@
               "maxLength": 4096
             }
           },
-          "required": [
-            "limit"
-          ],
           "additionalProperties": false
         },
         "result": {
@@ -11626,6 +11621,11 @@
           "minLength": 1,
           "maxLength": 4096
         },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
         "agent": {
           "type": "object",
           "properties": {
@@ -11875,6 +11875,22 @@
           }
         }
       ]
+    },
+    "SessionDirectoryInput": {
+      "type": "object",
+      "properties": {
+        "machineId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "additionalProperties": false
     },
     "SessionInspectInput": {
       "type": "object",
@@ -21140,6 +21156,7 @@
     "NativeNotice",
     "NativeSnapshot",
     "RecipientRef",
+    "SessionDirectoryInput",
     "SessionInspectInput",
     "SessionInspection",
     "SessionListInput",
